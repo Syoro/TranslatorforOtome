@@ -2,6 +2,77 @@
 
 独立的 macOS 预翻译对白查看器。已有投屏画面 → 框选对白 → Apple Vision 本地日文 OCR → 预翻译文件匹配 → 置顶译文窗。无需在线翻译服务，不捆绑任何游戏文本，启动不加载文件。
 
+## 项目结构
+
+```text
+TranslatorforOtome/
+├── .git/                         # 本地 Git 仓库：保存提交、分支和历史
+├── .gitignore                    # 不纳入版本管理的生成文件
+├── Package.swift                 # Swift Package 配置与模块依赖
+├── README.md                     # 项目说明、结构、构建和使用方法
+├── CHANGELOG.md                  # 按版本整理的更新记录
+├── LICENSE                       # GPL-3.0 许可证
+├── Sources/
+│   ├── CSQLite/
+│   │   ├── module.modulemap      # 将系统 SQLite 暴露为 Swift 模块
+│   │   └── shim.h                # 导入系统 sqlite3.h
+│   ├── TranslationCore/
+│   │   └── TranslationStore.swift # 预翻译文件读取和文本匹配
+│   └── TranslatorforOtome/
+│       ├── main.swift            # 应用入口、界面、文件切换和自动识别
+│       └── ScreenOCR.swift       # 框选、截图与日文 OCR
+├── Tests/
+│   └── TranslationCoreTests/
+│       └── main.swift            # 可独立运行的核心功能检查
+├── scripts/
+│   └── build-app.sh              # 编译、生成并临时签名 .app
+├── docs/
+│   ├── design.md                 # 已确认需求与首版技术设计
+│   └── verification.md           # 验证结果和未验证的场景
+├── .build/                       # Swift 编译缓存（生成，不提交）
+└── dist/
+    └── TranslatorforOtome.app    # 可运行的应用包（生成，不提交）
+```
+
+### 主要文件说明
+
+| 文件 | 职责与修改场景 |
+| --- | --- |
+| [Package.swift](Package.swift) | 声明 macOS 14 最低版本、应用与检查程序，以及 SQLite、翻译核心之间的依赖。调整构建目标时修改。 |
+| [TranslationStore.swift](Sources/TranslationCore/TranslationStore.swift) | 只读加载 SQLite 或 JSON，生成内存快照；处理 Unicode、空白、精确匹配、编辑距离与歧义过滤。新增文件格式或调整匹配规则时修改。 |
+| [main.swift](Sources/TranslatorforOtome/main.swift) | 创建 AppKit 置顶窗口；管理文件选择、文件替换、选区、自动识别定时器与旧任务结果；提供 `--check-file` 命令行入口。调整界面或识别流程时修改。 |
+| [ScreenOCR.swift](Sources/TranslatorforOtome/ScreenOCR.swift) | 管理各显示器上的框选面板；通过 ScreenCaptureKit 截取指定区域并排除自身应用；通过 Vision 识别与排列日文文本。调整选区、截图或 OCR 时修改。 |
+| [CSQLite](Sources/CSQLite/module.modulemap) | 系统 SQLite 的桥接声明和头文件，不包含第三方 SQLite 源码。 |
+| [核心检查程序](Tests/TranslationCoreTests/main.swift) | 检查文本归一化、模糊匹配、冲突过滤、JSON 格式、文件替换、SQLite 只读和非法输入；不依赖 XCTest，可在 Command Line Tools 环境运行。 |
+| [build-app.sh](scripts/build-app.sh) | 构建 release 应用，生成 `Info.plist`，复制可执行文件并进行本机临时签名。调整应用版本、标识或打包流程时修改。 |
+| [design.md](docs/design.md) | 记录需求边界、模块设计、数据流程及验证方案。 |
+| [verification.md](docs/verification.md) | 记录实际验证环境、通过的检查与尚需实测的功能。 |
+| [CHANGELOG.md](CHANGELOG.md) | 面向使用者的版本更新摘要；每次功能或文档更新时同步维护。 |
+| [.gitignore](.gitignore) | 排除 `.build/`、`dist/`、`.swiftpm/` 和 `.DS_Store`。个人预翻译文件应放在项目之外。 |
+
+运行流程：`main.swift` 接收选区 → `ScreenOCR.swift` 截图与 OCR → `TranslationStore.swift` 查询译文 → `main.swift` 显示结果。`TranslationCore` 不依赖 AppKit、Vision 或 ScreenCaptureKit。
+
+## Git 与更新记录
+
+本目录有独立的 `.git` 仓库，与 LunaTranslator 分开管理。Git 保存每次提交的实际文件差异；[CHANGELOG.md](CHANGELOG.md) 汇总各版本的功能与文档变化。当前仅有本地仓库，未配置远程仓库。
+
+在项目目录中查看历史：
+
+```sh
+git status --short                # 查看尚未提交的改动
+git log --oneline --decorate      # 查看提交历史
+git show <提交编号>               # 查看某次提交的说明和文件差异
+```
+
+后续更新时，同步修改相关说明与 `CHANGELOG.md`，完成对应验证后提交明确的文件：
+
+```sh
+git add <改动文件> CHANGELOG.md
+git commit -m "说明这次更新的具体内容"
+```
+
+新增功能和修复先记录在 `CHANGELOG.md` 的“未发布”部分；发布时整理成版本章节，并同步更新 `scripts/build-app.sh` 中生成的版本信息。
+
 ## 构建与运行
 
 需要 macOS 14 或以上，以及 Xcode Command Line Tools（`xcode-select --install`）。无需第三方依赖。
@@ -42,4 +113,4 @@ swift run --disable-sandbox TranslationCoreChecks
 swift run --disable-sandbox TranslatorforOtome --check-file "/绝对路径/预翻译.sqlite" "要查询的原文"
 ```
 
-设计见 `docs/design.md`。从 LunaTranslator 衍生的预翻译格式处理逻辑遵循原项目 GPL-3.0；许可证见 LICENSE。
+设计见 [docs/design.md](docs/design.md)，实际检查结果见 [docs/verification.md](docs/verification.md)。从 LunaTranslator 衍生的预翻译格式处理逻辑遵循原项目 GPL-3.0；许可证见 [LICENSE](LICENSE)。
