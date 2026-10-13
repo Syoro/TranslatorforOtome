@@ -1,0 +1,248 @@
+import AppKit
+import TranslationCore
+import UniformTypeIdentifiers
+
+// A CLI path lets file loading and matching be checked without capture permission.
+if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--check-file" {
+    do {
+        let store = try TranslationStore.load(url: URL(fileURLWithPath: CommandLine.arguments[2]))
+        print("可用记录：\(store.entries.count)")
+        if CommandLine.arguments.count >= 4 {
+            if let match = store.match(CommandLine.arguments[3]) {
+                print("\(match.exact ? "精确" : "模糊")匹配（\(Int(match.score * 100))%）：\(match.entry.translation)")
+            } else { print("未找到可靠匹配"); exit(2) }
+        }
+        exit(0)
+    } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var window: NSWindow!
+    private let fileLabel = NSTextField(labelWithString: "尚未加载预翻译文件")
+    private let regionLabel = NSTextField(labelWithString: "尚未框选对白区域")
+    private let status = NSTextField(wrappingLabelWithString: "选择预翻译文件，再框选已有投屏画面中的对白。")
+    private let original = NSTextView()
+    private let translation = NSTextView()
+    private let autoButton = NSButton(title: "开始自动识别", target: nil, action: nil)
+    private let selector = RegionSelector()
+    private var store: TranslationStore?
+    private var region: CaptureRegion?
+    private var timer: Timer?
+    private var busy = false
+    private var generation = UUID()
+    private var stableText = ""
+    private var lastShown = ""
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        window = NSWindow(contentRect: NSRect(x: 100, y: 150, width: 640, height: 520), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "TranslatorforOtome"
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.delegate = self
+        let content = NSStackView()
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 12
+        content.translatesAutoresizingMaskIntoConstraints = false
+        window.contentView!.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: window.contentView!.leadingAnchor, constant: 20),
+            content.trailingAnchor.constraint(equalTo: window.contentView!.trailingAnchor, constant: -20),
+            content.topAnchor.constraint(equalTo: window.contentView!.topAnchor, constant: 20),
+            content.bottomAnchor.constraint(equalTo: window.contentView!.bottomAnchor, constant: -20)
+        ])
+        let controls = NSStackView()
+        controls.spacing = 8
+        for (title, action) in [("打开预翻译文件", #selector(openFile)), ("框选对白区域", #selector(selectRegion)), ("识别一次", #selector(scanOnce))] {
+            let button = NSButton(title: title, target: self, action: action)
+            controls.addArrangedSubview(button)
+        }
+        autoButton.target = self
+        autoButton.action = #selector(toggleAutomatic)
+        controls.addArrangedSubview(autoButton)
+        content.addArrangedSubview(controls)
+        fileLabel.lineBreakMode = .byTruncatingMiddle
+        content.addArrangedSubview(fileLabel)
+        content.addArrangedSubview(regionLabel)
+        content.addArrangedSubview(status)
+        content.addArrangedSubview(NSTextField(labelWithString: "识别原文"))
+        let sourceScroll = textScroll(original, fontSize: 16)
+        content.addArrangedSubview(sourceScroll)
+        content.addArrangedSubview(NSTextField(labelWithString: "预翻译译文"))
+        let targetScroll = textScroll(translation, fontSize: 22)
+        content.addArrangedSubview(targetScroll)
+        NSLayoutConstraint.activate([
+            sourceScroll.widthAnchor.constraint(equalTo: content.widthAnchor),
+            targetScroll.widthAnchor.constraint(equalTo: content.widthAnchor),
+            sourceScroll.heightAnchor.constraint(equalToConstant: 100),
+            targetScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
+            status.widthAnchor.constraint(equalTo: content.widthAnchor),
+            fileLabel.widthAnchor.constraint(equalTo: content.widthAnchor)
+        ])
+        window.minSize = NSSize(width: 640, height: 520)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func textScroll(_ text: NSTextView, fontSize: CGFloat) -> NSScrollView {
+        text.frame = NSRect(x: 0, y: 0, width: 600, height: 100)
+        text.isEditable = false
+        text.isSelectable = true
+        text.font = NSFont.systemFont(ofSize: fontSize)
+        text.textContainerInset = NSSize(width: 8, height: 8)
+        text.autoresizingMask = [.width]
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.textContainer?.widthTracksTextView = true
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        scroll.documentView = text
+        return scroll
+    }
+
+    private func buildMenu() {
+        let bar = NSMenu()
+        let appItem = NSMenuItem()
+        bar.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "退出 TranslatorforOtome", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        let editItem = NSMenuItem()
+        bar.addItem(editItem)
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        NSApp.mainMenu = bar
+    }
+
+    @objc private func openFile() {
+        stopAutomatic()
+        generation = UUID()
+        let panel = NSOpenPanel()
+        panel.title = "选择预翻译 SQLite 或 JSON"
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [UTType.json] + ["sqlite", "sqlite3", "db"].compactMap { UTType(filenameExtension: $0) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let token = generation
+        status.stringValue = "正在读取文件…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try TranslationStore.load(url: url) }
+            DispatchQueue.main.async {
+                guard self.generation == token else { return }
+                switch result {
+                case .success(let loaded):
+                    self.store = loaded
+                    self.fileLabel.stringValue = "\(url.lastPathComponent) · \(loaded.entries.count) 条"
+                    self.stableText = ""
+                    self.lastShown = ""
+                    self.original.string = ""
+                    self.translation.string = ""
+                    self.status.stringValue = "文件已加载；可框选区域或开始识别。"
+                case .failure(let error):
+                    self.status.stringValue = "加载失败：\(error.localizedDescription) 原有文件仍可使用。"
+                }
+            }
+        }
+    }
+
+    @objc private func selectRegion() {
+        stopAutomatic()
+        generation = UUID()
+        selector.begin { [weak self] selected in
+            guard let self, let selected else { return }
+            self.region = selected
+            self.stableText = ""
+            self.lastShown = ""
+            self.original.string = ""
+            self.translation.string = ""
+            self.regionLabel.stringValue = "选区：\(Int(selected.rect.width)) × \(Int(selected.rect.height)) 点"
+            self.status.stringValue = "区域已选择；请避开姓名、菜单与其他对白。"
+        }
+    }
+
+    @objc private func scanOnce() { scan(automatic: false) }
+
+    @objc private func toggleAutomatic() {
+        if timer != nil { stopAutomatic(); return }
+        guard store != nil, region != nil else { status.stringValue = "请先加载文件并框选区域。"; return }
+        stableText = ""
+        lastShown = ""
+        autoButton.title = "停止自动识别"
+        timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.scan(automatic: true) }
+        }
+        scan(automatic: true)
+    }
+
+    private func stopAutomatic() {
+        timer?.invalidate()
+        timer = nil
+        autoButton.title = "开始自动识别"
+        generation = UUID()
+    }
+
+    private func scan(automatic: Bool) {
+        guard !busy else { return }
+        guard let store, let region else { status.stringValue = "请先加载文件并框选区域。"; return }
+        busy = true
+        let token = generation
+        Task {
+            defer { busy = false }
+            do {
+                let image = try await captureRegion(region)
+                let text = try await Task.detached(priority: .userInitiated) { try recognizeJapanese(image) }.value
+                guard generation == token else { return }
+                let normalized = TranslationStore.normalize(text)
+                if normalized.isEmpty {
+                    stableText = ""
+                    lastShown = ""
+                    original.string = ""
+                    translation.string = ""
+                    status.stringValue = "选区内未识别到文字。"
+                    return
+                }
+                original.string = text
+                if automatic && normalized != stableText {
+                    stableText = normalized
+                    lastShown = ""
+                    translation.string = ""
+                    status.stringValue = "等待文字稳定…"
+                    return
+                }
+                if automatic && normalized == lastShown { return }
+                let match = await Task.detached(priority: .userInitiated) { store.match(text) }.value
+                guard generation == token else { return }
+                lastShown = normalized
+                if let match {
+                    translation.string = match.entry.translation
+                    status.stringValue = match.exact ? "精确匹配" : "模糊匹配 · \(Int(match.score * 100))% · 请核对原文"
+                } else {
+                    translation.string = "未找到可靠译文"
+                    status.stringValue = "可能缺少记录、OCR 有误或候选过于接近；可重新框选。"
+                }
+            } catch {
+                guard generation == token else { return }
+                stopAutomatic()
+                translation.string = ""
+                status.stringValue = "识别失败：\(error.localizedDescription) 若未授权，请在系统设置 → 隐私与安全性 → 屏幕录制中允许本应用，然后重启。"
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification: Notification) { stopAutomatic(); selector.cancel() }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    app.run()
+}
