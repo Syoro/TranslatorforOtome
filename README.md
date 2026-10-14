@@ -34,7 +34,8 @@ TranslatorforOtome/
 │   ├── design.md                 # 已确认需求与首版技术设计
 │   ├── verification.md           # 验证结果和未验证的场景
 │   └── plans/
-│       └── 2026-10-14-preferences-design.md # 外观偏好设计
+│       ├── 2026-10-14-preferences-design.md # 外观偏好设计
+│       └── 2026-10-14-resizable-dialogue-design.md # 文本框缩放设计
 ├── .build/                       # Swift 编译缓存（生成，不提交）
 └── dist/
     └── TranslatorforOtome.app    # 可运行的应用包（生成，不提交）
@@ -46,7 +47,7 @@ TranslatorforOtome/
 | --- | --- |
 | [Package.swift](Package.swift) | 声明 macOS 14 最低版本、应用与检查程序，以及 SQLite、翻译核心之间的依赖。调整构建目标时修改。 |
 | [TranslationStore.swift](Sources/TranslationCore/TranslationStore.swift) | 只读加载 SQLite 或 JSON，生成内存快照；处理 Unicode、空白、精确匹配、编辑距离与歧义过滤。新增文件格式或调整匹配规则时修改。 |
-| [main.swift](Sources/TranslatorforOtome/main.swift) | 创建 AppKit 置顶窗口；管理文件选择、文件替换、选区、自动识别定时器与旧任务结果；提供 `--check-file` 命令行入口。调整界面或识别流程时修改。 |
+| [main.swift](Sources/TranslatorforOtome/main.swift) | 创建 AppKit 置顶窗口；管理文件选择、文件替换、选区、自动识别定时器与旧任务结果；提供 `--check-file` 命令行入口。管理文本区域的随窗口缩放与可拖动分隔线。调整界面或识别流程时修改。 |
 | [ScreenOCR.swift](Sources/TranslatorforOtome/ScreenOCR.swift) | 管理各显示器上的框选面板；通过 ScreenCaptureKit 截取指定区域并排除自身应用；通过 Vision 识别与排列日文文本。调整选区、截图或 OCR 时修改。 |
 | [Preferences.swift](Sources/TranslatorforOtome/Preferences.swift) | 管理底色、不透明度和原文/译文字号；创建设置窗口，使用 UserDefaults 保存与恢复偏好。调整外观设置时修改。 |
 | [CSQLite](Sources/CSQLite/module.modulemap) | 系统 SQLite 的桥接声明和头文件，不包含第三方 SQLite 源码。 |
@@ -97,6 +98,10 @@ open dist/TranslatorforOtome.app
 4. 首次截图需要屏幕录制权限。若系统提示或识别失败，请在“系统设置 → 隐私与安全性 → 屏幕录制”（部分版本名为“屏幕与系统音频录制”）中允许本应用，再退出并重新打开。
 
 应用窗口置顶，截图排除自身窗口。它不实现投屏；请先用自己的投屏方式显示游戏。
+
+## 文本框缩放
+
+拖动主窗口边缘或角落，原文和译文框会随窗口一起变宽、变高。拖动两个区域之间的横向分隔线，可以改变它们的高度比例；随后继续缩放窗口会保留当前比例。两个区域均保留最小高度，长文本仍可滚动。字号不会跟随窗口大小自动改变，请在偏好设置中分别调整。
 
 ## 偏好设置
 

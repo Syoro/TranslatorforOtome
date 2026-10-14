@@ -17,11 +17,12 @@ if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--check-file" 
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSplitViewDelegate {
     private var window: NSWindow!
     private var preferences = AppearancePreferences.load()
     private var preferencesController: PreferencesWindowController?
     private var textScrollViews: [NSScrollView] = []
+    private let dialogueSplit = NSSplitView(frame: NSRect(x: 0, y: 0, width: 600, height: 320))
     private let fileLabel = NSTextField(labelWithString: "尚未加载预翻译文件")
     private let regionLabel = NSTextField(labelWithString: "尚未框选对白区域")
     private let status = NSTextField(wrappingLabelWithString: "选择预翻译文件，再框选已有投屏画面中的对白。")
@@ -71,17 +72,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         content.addArrangedSubview(fileLabel)
         content.addArrangedSubview(regionLabel)
         content.addArrangedSubview(status)
-        content.addArrangedSubview(NSTextField(labelWithString: "识别原文"))
-        let sourceScroll = textScroll(original, fontSize: preferences.originalFontSize)
-        content.addArrangedSubview(sourceScroll)
-        content.addArrangedSubview(NSTextField(labelWithString: "预翻译译文"))
-        let targetScroll = textScroll(translation, fontSize: preferences.translationFontSize)
-        content.addArrangedSubview(targetScroll)
+        dialogueSplit.isVertical = false
+        dialogueSplit.dividerStyle = .thin
+        dialogueSplit.delegate = self
+        dialogueSplit.setAccessibilityLabel("原文与译文分隔线")
+        dialogueSplit.addSubview(dialoguePane(title: "识别原文", text: original, fontSize: preferences.originalFontSize, height: 128))
+        dialogueSplit.addSubview(dialoguePane(title: "预翻译译文", text: translation, fontSize: preferences.translationFontSize, height: 191))
+        content.addArrangedSubview(dialogueSplit)
         NSLayoutConstraint.activate([
-            sourceScroll.widthAnchor.constraint(equalTo: content.widthAnchor),
-            targetScroll.widthAnchor.constraint(equalTo: content.widthAnchor),
-            sourceScroll.heightAnchor.constraint(equalToConstant: 100),
-            targetScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
+            dialogueSplit.widthAnchor.constraint(equalTo: content.widthAnchor),
+            dialogueSplit.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
             status.widthAnchor.constraint(equalTo: content.widthAnchor),
             fileLabel.widthAnchor.constraint(equalTo: content.widthAnchor)
         ])
@@ -91,6 +91,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    private func dialoguePane(title: String, text: NSTextView, fontSize: CGFloat, height: CGFloat) -> NSView {
+        let pane = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: height))
+        let stack = NSStackView(views: [NSTextField(labelWithString: title), textScroll(text, fontSize: fontSize)])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        pane.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: pane.topAnchor, constant: 6),
+            stack.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: -6),
+            stack.arrangedSubviews[1].widthAnchor.constraint(equalTo: stack.widthAnchor)
+        ])
+        return pane
+    }
+
+    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+        guard splitView.subviews.count == 2 else { return }
+        let available = max(0, splitView.bounds.height - splitView.dividerThickness)
+        let oldAvailable = oldSize.height - splitView.dividerThickness
+        let fraction = oldAvailable > 0 ? splitView.subviews[0].frame.height / oldAvailable : 0.4
+        let minimum = min(100, available / 2)
+        let firstHeight = min(available - minimum, max(minimum, available * fraction))
+        splitView.subviews[0].frame = NSRect(x: 0, y: 0, width: splitView.bounds.width, height: firstHeight)
+        splitView.subviews[1].frame = NSRect(x: 0, y: firstHeight + splitView.dividerThickness, width: splitView.bounds.width, height: available - firstHeight)
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        100
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        splitView.bounds.height - splitView.dividerThickness - 100
+    }
+
+    func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
 
     private func textScroll(_ text: NSTextView, fontSize: CGFloat) -> NSScrollView {
         text.frame = NSRect(x: 0, y: 0, width: 600, height: 100)
