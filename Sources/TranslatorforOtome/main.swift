@@ -19,6 +19,9 @@ if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--check-file" 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
+    private var preferences = AppearancePreferences.load()
+    private var preferencesController: PreferencesWindowController?
+    private var textScrollViews: [NSScrollView] = []
     private let fileLabel = NSTextField(labelWithString: "尚未加载预翻译文件")
     private let regionLabel = NSTextField(labelWithString: "尚未框选对白区域")
     private let status = NSTextField(wrappingLabelWithString: "选择预翻译文件，再框选已有投屏画面中的对白。")
@@ -62,16 +65,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         autoButton.target = self
         autoButton.action = #selector(toggleAutomatic)
         controls.addArrangedSubview(autoButton)
+        controls.addArrangedSubview(NSButton(title: "偏好设置…", target: self, action: #selector(openPreferences)))
         content.addArrangedSubview(controls)
         fileLabel.lineBreakMode = .byTruncatingMiddle
         content.addArrangedSubview(fileLabel)
         content.addArrangedSubview(regionLabel)
         content.addArrangedSubview(status)
         content.addArrangedSubview(NSTextField(labelWithString: "识别原文"))
-        let sourceScroll = textScroll(original, fontSize: 16)
+        let sourceScroll = textScroll(original, fontSize: preferences.originalFontSize)
         content.addArrangedSubview(sourceScroll)
         content.addArrangedSubview(NSTextField(labelWithString: "预翻译译文"))
-        let targetScroll = textScroll(translation, fontSize: 22)
+        let targetScroll = textScroll(translation, fontSize: preferences.translationFontSize)
         content.addArrangedSubview(targetScroll)
         NSLayoutConstraint.activate([
             sourceScroll.widthAnchor.constraint(equalTo: content.widthAnchor),
@@ -82,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             fileLabel.widthAnchor.constraint(equalTo: content.widthAnchor)
         ])
         window.minSize = NSSize(width: 640, height: 520)
+        applyAppearance()
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -101,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
         scroll.documentView = text
+        textScrollViews.append(scroll)
         return scroll
     }
 
@@ -109,6 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appItem = NSMenuItem()
         bar.addItem(appItem)
         let appMenu = NSMenu()
+        let settings = appMenu.addItem(withTitle: "偏好设置…", action: #selector(openPreferences), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出 TranslatorforOtome", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         let editItem = NSMenuItem()
@@ -118,6 +127,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu
         NSApp.mainMenu = bar
+    }
+
+    @objc private func openPreferences() {
+        if preferencesController == nil {
+            preferencesController = PreferencesWindowController(preferences: preferences) { [weak self] updated in
+                self?.preferences = updated
+                self?.applyAppearance()
+            }
+        }
+        preferencesController?.showWindow(nil)
+        preferencesController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func applyAppearance() {
+        // Keep text and controls fully opaque; only the window's backing color has alpha.
+        window.isOpaque = false
+        window.alphaValue = 1
+        window.backgroundColor = preferences.backgroundColor.withAlphaComponent(preferences.backgroundOpacity)
+        window.titlebarAppearsTransparent = true
+        window.appearance = NSAppearance(named: preferences.foregroundColor == NSColor.white ? .darkAqua : .aqua)
+        for scroll in textScrollViews {
+            scroll.drawsBackground = false
+            scroll.contentView.drawsBackground = false
+        }
+        for text in [original, translation] {
+            text.drawsBackground = false
+            text.textColor = preferences.foregroundColor
+        }
+        original.font = NSFont.systemFont(ofSize: preferences.originalFontSize)
+        translation.font = NSFont.systemFont(ofSize: preferences.translationFontSize)
+        window.contentView?.needsDisplay = true
+        window.invalidateShadow()
     }
 
     @objc private func openFile() {

@@ -20,7 +20,8 @@ TranslatorforOtome/
 │   │   └── TranslationStore.swift # 预翻译文件读取和文本匹配
 │   └── TranslatorforOtome/
 │       ├── main.swift            # 应用入口、界面、文件切换和自动识别
-│       └── ScreenOCR.swift       # 框选、截图与日文 OCR
+│       ├── ScreenOCR.swift       # 框选、截图与日文 OCR
+│       └── Preferences.swift     # 外观设置、偏好窗口与自动保存
 ├── Tests/
 │   └── TranslationCoreTests/
 │       └── main.swift            # 可独立运行的核心功能检查
@@ -28,7 +29,9 @@ TranslatorforOtome/
 │   └── build-app.sh              # 编译、生成并临时签名 .app
 ├── docs/
 │   ├── design.md                 # 已确认需求与首版技术设计
-│   └── verification.md           # 验证结果和未验证的场景
+│   ├── verification.md           # 验证结果和未验证的场景
+│   └── plans/
+│       └── 2026-10-14-preferences-design.md # 外观偏好设计
 ├── .build/                       # Swift 编译缓存（生成，不提交）
 └── dist/
     └── TranslatorforOtome.app    # 可运行的应用包（生成，不提交）
@@ -42,6 +45,7 @@ TranslatorforOtome/
 | [TranslationStore.swift](Sources/TranslationCore/TranslationStore.swift) | 只读加载 SQLite 或 JSON，生成内存快照；处理 Unicode、空白、精确匹配、编辑距离与歧义过滤。新增文件格式或调整匹配规则时修改。 |
 | [main.swift](Sources/TranslatorforOtome/main.swift) | 创建 AppKit 置顶窗口；管理文件选择、文件替换、选区、自动识别定时器与旧任务结果；提供 `--check-file` 命令行入口。调整界面或识别流程时修改。 |
 | [ScreenOCR.swift](Sources/TranslatorforOtome/ScreenOCR.swift) | 管理各显示器上的框选面板；通过 ScreenCaptureKit 截取指定区域并排除自身应用；通过 Vision 识别与排列日文文本。调整选区、截图或 OCR 时修改。 |
+| [Preferences.swift](Sources/TranslatorforOtome/Preferences.swift) | 管理底色、不透明度和原文/译文字号；创建设置窗口，使用 UserDefaults 保存与恢复偏好。调整外观设置时修改。 |
 | [CSQLite](Sources/CSQLite/module.modulemap) | 系统 SQLite 的桥接声明和头文件，不包含第三方 SQLite 源码。 |
 | [核心检查程序](Tests/TranslationCoreTests/main.swift) | 检查文本归一化、模糊匹配、冲突过滤、JSON 格式、文件替换、SQLite 只读和非法输入；不依赖 XCTest，可在 Command Line Tools 环境运行。 |
 | [build-app.sh](scripts/build-app.sh) | 构建 release 应用，生成 `Info.plist`，复制可执行文件并进行本机临时签名。调整应用版本、标识或打包流程时修改。 |
@@ -89,6 +93,21 @@ open dist/TranslatorforOtome.app
 4. 首次截图需要屏幕录制权限。若系统提示或识别失败，请在“系统设置 → 隐私与安全性 → 屏幕录制”（部分版本名为“屏幕与系统音频录制”）中允许本应用，再退出并重新打开。
 
 应用窗口置顶，截图排除自身窗口。它不实现投屏；请先用自己的投屏方式显示游戏。
+
+## 偏好设置
+
+点击主窗口的“偏好设置…”，或从菜单 **TranslatorforOtome → 偏好设置…** 打开；快捷键为 **Command+,**。
+
+| 设置 | 调整方式 | 默认值 |
+| --- | --- | --- |
+| 窗口底色 | 点击“选择颜色…”打开 macOS 调色面板 | 系统窗口底色 |
+| 底色不透明度 | 拖动滑块；0% 全透明、100% 不透明 | 100% |
+| 原文字号 | 输入 8–72 的整数并按 Return，或用上下箭头微调 | 16 pt |
+| 译文字号 | 输入 8–72 的整数并按 Return，或用上下箭头微调 | 22 pt |
+
+仅底色随不透明度变化，文字与控件保持清晰。应用按所选底色自动选择黑色或白色文字；透明度很低时，屏幕后方的画面也会影响可读性。设置窗口保持不透明，方便调整。
+
+修改实时生效，自动保存在当前用户的本机偏好中，重启后恢复。点击“恢复默认”将重置以上四项。外观保存与翻译文件选择相互独立，应用仍不会在启动时加载翻译文件。
 
 ## 文件格式
 
