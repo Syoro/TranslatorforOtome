@@ -15,12 +15,20 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>TranslatorforOtome</string>
 <key>CFBundleExecutable</key><string>TranslatorforOtome</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.2.1</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app"
+# Keep using the same certificate across updates when one is available.
+# No identifier-only requirements: those would weaken application identity checks.
+signing_identity="${SIGNING_IDENTITY:--}"
+codesign --force --sign "$signing_identity" "$app"
+codesign --verify --strict "$app"
+if [[ "$signing_identity" == "-" ]]; then
+    print "提示：当前为临时签名，更新后二进制身份会变化，可能需要重新授予屏幕录制权限。"
+    print "若已有签名证书，可使用 SIGNING_IDENTITY=证书名称 ./scripts/build-app.sh。"
+fi
 print "已生成：${PWD}/$app"

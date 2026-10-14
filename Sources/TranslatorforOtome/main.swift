@@ -235,8 +235,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let token = generation
         Task {
             defer { busy = false }
+            var failureStage = RecognitionStage.capture
             do {
                 let image = try await captureRegion(region)
+                failureStage = .ocr
                 let text = try await Task.detached(priority: .userInitiated) { try recognizeJapanese(image) }.value
                 guard generation == token else { return }
                 let normalized = TranslationStore.normalize(text)
@@ -271,7 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard generation == token else { return }
                 stopAutomatic()
                 translation.string = ""
-                status.stringValue = "识别失败：\(error.localizedDescription) 若未授权，请在系统设置 → 隐私与安全性 → 屏幕录制中允许本应用，然后重启。"
+                status.stringValue = recognitionFailureMessage(error, stage: failureStage)
             }
         }
     }

@@ -23,10 +23,13 @@ TranslatorforOtome/
 │       ├── ScreenOCR.swift       # 框选、截图与日文 OCR
 │       └── Preferences.swift     # 外观设置、偏好窗口与自动保存
 ├── Tests/
-│   └── TranslationCoreTests/
-│       └── main.swift            # 可独立运行的核心功能检查
+│   ├── TranslationCoreTests/
+│   │   └── main.swift            # 可独立运行的核心功能检查
+│   └── ScreenCaptureErrorChecks/
+│       └── main.swift            # 权限、截图和 OCR 错误分类检查
 ├── scripts/
-│   └── build-app.sh              # 编译、生成并临时签名 .app
+│   ├── build-app.sh              # 编译、生成并签名 .app
+│   └── check-capture-errors.sh   # 不截图的错误分类检查
 ├── docs/
 │   ├── design.md                 # 已确认需求与首版技术设计
 │   ├── verification.md           # 验证结果和未验证的场景
@@ -48,7 +51,8 @@ TranslatorforOtome/
 | [Preferences.swift](Sources/TranslatorforOtome/Preferences.swift) | 管理底色、不透明度和原文/译文字号；创建设置窗口，使用 UserDefaults 保存与恢复偏好。调整外观设置时修改。 |
 | [CSQLite](Sources/CSQLite/module.modulemap) | 系统 SQLite 的桥接声明和头文件，不包含第三方 SQLite 源码。 |
 | [核心检查程序](Tests/TranslationCoreTests/main.swift) | 检查文本归一化、模糊匹配、冲突过滤、JSON 格式、文件替换、SQLite 只读和非法输入；不依赖 XCTest，可在 Command Line Tools 环境运行。 |
-| [build-app.sh](scripts/build-app.sh) | 构建 release 应用，生成 `Info.plist`，复制可执行文件并进行本机临时签名。调整应用版本、标识或打包流程时修改。 |
+| [build-app.sh](scripts/build-app.sh) | 构建 release 应用，生成 `Info.plist`，复制可执行文件并使用指定证书或本机临时签名。调整应用版本、标识或打包流程时修改。 |
+| [错误分类检查](scripts/check-capture-errors.sh) | 编译并执行模拟错误检查，区分明确权限拒绝、其他截图错误和 OCR 错误，不捕获用户屏幕。 |
 | [design.md](docs/design.md) | 记录需求边界、模块设计、数据流程及验证方案。 |
 | [verification.md](docs/verification.md) | 记录实际验证环境、通过的检查与尚需实测的功能。 |
 | [CHANGELOG.md](CHANGELOG.md) | 面向使用者的版本更新摘要；每次功能或文档更新时同步维护。 |
@@ -123,12 +127,31 @@ JSON：顶层为原文到译文的对象，译文可以是字符串或包含 `us
 
 自动模式要求连续两次 OCR 结果一致，可减少逐字对白干扰，但停顿中的半句仍可能触发查询。首版主要支持日文横排、单个固定选区；不处理跨显示器选区、竖排、HOOK 或内嵌翻译。字体、压缩、注音、背景和系统 OCR 版本都会影响识别。真实投屏与权限流程需要用户实测。
 
-本机构建使用临时签名，尚未进行 Developer ID 签名或公证。重编译后系统可能要求重新授予屏幕录制权限。
+本机构建默认使用临时签名，尚未进行 Developer ID 签名或公证。临时签名的身份随编译产物改变，系统设置中的旧授权开关即使仍打开，也可能不匹配新版应用。
+
+### 更新后提示未获录屏权限
+
+1. 完全退出 TranslatorforOtome（Command+Q）。
+2. 在系统设置的“屏幕录制”或“屏幕与系统音频录制”列表中，关闭再打开 TranslatorforOtome 的开关。
+3. 从本项目的 `dist/TranslatorforOtome.app` 重新启动应用并尝试识别。
+4. 若仍提示系统拒绝截图，退出应用，从权限列表移除旧条目，再通过“+”添加当前的 `dist/TranslatorforOtome.app`，开启权限后重新启动。留意其他目录中同名应用的副本。
+
+这些步骤由用户在系统设置中完成；应用与构建脚本不会重置或自行修改系统授权。新版提示会区分“截图权限被系统拒绝”“截图失败”和“OCR 失败”，并显示错误域与编号。只有 ScreenCaptureKit 明确返回权限拒绝时才建议重新授权。
+
+若本机已有有效的代码签名证书，可以让后续版本始终使用同一证书：
+
+```sh
+security find-identity -v -p codesigning
+SIGNING_IDENTITY="你的代码签名证书名称" ./scripts/build-app.sh
+```
+
+从临时签名切换到证书签名后仍可能需要重新授权一次。脚本不创建证书，也不改变信任设置；指定的证书不可用时构建失败，不静默回退临时签名。固定签名身份可减少更新造成的授权失效，但不能绕过系统权限。
 
 ## 验证
 
 ```sh
 swift run --disable-sandbox TranslationCoreChecks
+./scripts/check-capture-errors.sh
 swift run --disable-sandbox TranslatorforOtome --check-file "/绝对路径/预翻译.sqlite" "要查询的原文"
 ```
 

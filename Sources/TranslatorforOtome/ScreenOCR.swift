@@ -15,6 +15,32 @@ enum CaptureError: LocalizedError {
     }
 }
 
+enum RecognitionStage: String {
+    case capture = "截图"
+    case ocr = "OCR"
+}
+
+func recognitionFailureMessage(_ error: Error, stage: RecognitionStage) -> String {
+    let nsError = error as NSError
+    let diagnostic = "\(nsError.domain) / \(nsError.code)"
+    var underlying: NSError? = nsError
+    var permissionDenied = false
+    // Only ScreenCaptureKit's explicit refusal is a permission failure.
+    // Capture configuration, disconnected displays, and Vision errors must keep their own cause.
+    for _ in 0..<4 {
+        guard let current = underlying else { break }
+        if current.domain == SCStreamErrorDomain && current.code == SCStreamError.Code.userDeclined.rawValue {
+            permissionDenied = true
+            break
+        }
+        underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    if stage == .capture && permissionDenied {
+        return "截图权限被系统拒绝（\(diagnostic)）。更新签名后旧授权可能失效：请完全退出应用，在系统设置中关闭再打开本应用的屏幕录制开关，然后重新启动；仍无效时移除旧项并添加当前 .app。"
+    }
+    return "\(stage.rawValue)失败：\(error.localizedDescription)（\(diagnostic)）"
+}
+
 func captureRegion(_ region: CaptureRegion) async throws -> CGImage {
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     guard let display = content.displays.first(where: { $0.displayID == region.displayID }) else {
