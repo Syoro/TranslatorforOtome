@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
     private var preferences = AppearancePreferences.load()
     private var preferencesController: PreferencesWindowController?
     private var textScrollViews: [NSScrollView] = []
+    private let contentStack = NSStackView()
+    private let regularControls = NSStackView()
+    private let compactControls = NSStackView()
+    private var compactAutoItem: NSMenuItem?
     private let dialogueSplit = NSSplitView(frame: NSRect(x: 0, y: 0, width: 600, height: 320))
     private let fileLabel = NSTextField(labelWithString: "尚未加载预翻译文件")
     private let regionLabel = NSTextField(labelWithString: "尚未框选对白区域")
@@ -45,19 +49,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.delegate = self
-        let content = NSStackView()
+        let content = contentStack
         content.orientation = .vertical
         content.alignment = .leading
-        content.spacing = 12
+        content.spacing = 8
+        content.detachesHiddenViews = true
         content.translatesAutoresizingMaskIntoConstraints = false
         window.contentView!.addSubview(content)
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: window.contentView!.leadingAnchor, constant: 20),
-            content.trailingAnchor.constraint(equalTo: window.contentView!.trailingAnchor, constant: -20),
-            content.topAnchor.constraint(equalTo: window.contentView!.topAnchor, constant: 20),
-            content.bottomAnchor.constraint(equalTo: window.contentView!.bottomAnchor, constant: -20)
+            content.leadingAnchor.constraint(equalTo: window.contentView!.leadingAnchor, constant: 12),
+            content.trailingAnchor.constraint(equalTo: window.contentView!.trailingAnchor, constant: -12),
+            content.topAnchor.constraint(equalTo: window.contentView!.topAnchor, constant: 12),
+            content.bottomAnchor.constraint(equalTo: window.contentView!.bottomAnchor, constant: -12)
         ])
-        let controls = NSStackView()
+        let controls = regularControls
         controls.spacing = 8
         for (title, action) in [("打开预翻译文件", #selector(openFile)), ("框选对白区域", #selector(selectRegion)), ("识别一次", #selector(scanOnce))] {
             let button = NSButton(title: title, target: self, action: action)
@@ -68,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
         controls.addArrangedSubview(autoButton)
         controls.addArrangedSubview(NSButton(title: "偏好设置…", target: self, action: #selector(openPreferences)))
         content.addArrangedSubview(controls)
+        configureCompactControls()
+        content.addArrangedSubview(compactControls)
         fileLabel.lineBreakMode = .byTruncatingMiddle
         content.addArrangedSubview(fileLabel)
         content.addArrangedSubview(regionLabel)
@@ -81,15 +88,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
         content.addArrangedSubview(dialogueSplit)
         NSLayoutConstraint.activate([
             dialogueSplit.widthAnchor.constraint(equalTo: content.widthAnchor),
-            dialogueSplit.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
+            dialogueSplit.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
             status.widthAnchor.constraint(equalTo: content.widthAnchor),
             fileLabel.widthAnchor.constraint(equalTo: content.widthAnchor)
         ])
-        window.minSize = NSSize(width: 640, height: 520)
+        window.minSize = NSSize(width: 260, height: 220)
+        updateCompactLayout()
         applyAppearance()
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func configureCompactControls() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "操作…", action: nil, keyEquivalent: "")
+        for (title, action) in [
+            ("打开预翻译文件…", #selector(openFile)),
+            ("框选对白区域", #selector(selectRegion)),
+            ("识别一次", #selector(scanOnce)),
+            ("开始自动识别", #selector(toggleAutomatic)),
+            ("偏好设置…", #selector(openPreferences)),
+            ("显示当前状态…", #selector(showCurrentStatus)),
+            ("恢复标准窗口", #selector(restoreWindowSize))
+        ] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            if action == #selector(toggleAutomatic) { compactAutoItem = item }
+        }
+        let popup = NSPopUpButton(frame: .zero, pullsDown: true)
+        popup.menu = menu
+        popup.setAccessibilityLabel("操作菜单")
+        compactControls.addArrangedSubview(popup)
+    }
+
+    func windowDidResize(_ notification: Notification) { updateCompactLayout() }
+
+    private func updateCompactLayout() {
+        guard let view = window?.contentView else { return }
+        let compact = view.bounds.width < 600 || view.bounds.height < 360
+        regularControls.isHidden = compact
+        compactControls.isHidden = !compact
+        for information in [fileLabel, regionLabel, status] {
+            information.isHidden = compact
+        }
+    }
+
+    @objc private func showCurrentStatus() {
+        let alert = NSAlert()
+        alert.messageText = "当前状态"
+        alert.informativeText = "\(fileLabel.stringValue)\n\(regionLabel.stringValue)\n\(status.stringValue)"
+        alert.runModal()
+    }
+
+    @objc private func showCompactWindow() {
+        window.setContentSize(NSSize(width: 260, height: 198))
+        updateCompactLayout()
+    }
+
+    @objc private func restoreWindowSize() {
+        window.setContentSize(NSSize(width: 640, height: 520))
+        updateCompactLayout()
     }
 
     private func dialoguePane(title: String, text: NSTextView, fontSize: CGFloat, height: CGFloat) -> NSView {
@@ -103,8 +162,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: pane.topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: -6),
+            stack.topAnchor.constraint(equalTo: pane.topAnchor, constant: 3),
+            stack.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: -3),
             stack.arrangedSubviews[1].widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
         return pane
@@ -115,18 +174,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
         let available = max(0, splitView.bounds.height - splitView.dividerThickness)
         let oldAvailable = oldSize.height - splitView.dividerThickness
         let fraction = oldAvailable > 0 ? splitView.subviews[0].frame.height / oldAvailable : 0.4
-        let minimum = min(100, available / 2)
+        let minimum = min(45, available / 2)
         let firstHeight = min(available - minimum, max(minimum, available * fraction))
         splitView.subviews[0].frame = NSRect(x: 0, y: 0, width: splitView.bounds.width, height: firstHeight)
         splitView.subviews[1].frame = NSRect(x: 0, y: firstHeight + splitView.dividerThickness, width: splitView.bounds.width, height: available - firstHeight)
     }
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        100
+        min(45, (splitView.bounds.height - splitView.dividerThickness) / 2)
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        splitView.bounds.height - splitView.dividerThickness - 100
+        splitView.bounds.height - splitView.dividerThickness - min(45, (splitView.bounds.height - splitView.dividerThickness) / 2)
     }
 
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
@@ -156,6 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
         let appMenu = NSMenu()
         let settings = appMenu.addItem(withTitle: "偏好设置…", action: #selector(openPreferences), keyEquivalent: ",")
         settings.target = self
+        let compact = appMenu.addItem(withTitle: "小窗口", action: #selector(showCompactWindow), keyEquivalent: "0")
+        compact.target = self
+        let standard = appMenu.addItem(withTitle: "恢复标准窗口", action: #selector(restoreWindowSize), keyEquivalent: "1")
+        standard.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出 TranslatorforOtome", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -254,6 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
         stableText = ""
         lastShown = ""
         autoButton.title = "停止自动识别"
+        compactAutoItem?.title = "停止自动识别"
         timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scan(automatic: true) }
         }
@@ -264,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSp
         timer?.invalidate()
         timer = nil
         autoButton.title = "开始自动识别"
+        compactAutoItem?.title = "开始自动识别"
         generation = UUID()
     }
 
