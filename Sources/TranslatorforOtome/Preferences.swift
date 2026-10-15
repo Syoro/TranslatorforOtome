@@ -2,34 +2,37 @@ import AppKit
 
 struct AppearancePreferences: Codable {
     var backgroundRGB: [Double]? = nil
-    var backgroundOpacity: Double = 1
-    var originalFontSize: Double = 16
+    var backgroundOpacity: Double = 0
+    var outlineRGB: [Double] = [0.1, 0.6, 1]
     var translationFontSize: Double = 22
-    private static let storageKey = "appearancePreferences.v1"
+    private static let storageKey = "appearancePreferences.v2"
 
-    var backgroundColor: NSColor {
-        guard let rgb = backgroundRGB, rgb.count == 3 else { return .windowBackgroundColor }
+    var backgroundColor: NSColor { color(backgroundRGB, fallback: .windowBackgroundColor) }
+    var outlineColor: NSColor { color(outlineRGB, fallback: .systemBlue) }
+
+    private func color(_ rgb: [Double]?, fallback: NSColor) -> NSColor {
+        guard let rgb, rgb.count == 3 else { return fallback }
         return NSColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1)
     }
 
-    var foregroundColor: NSColor {
-        guard let color = backgroundColor.usingColorSpace(.sRGB) else { return .labelColor }
-        func linear(_ value: CGFloat) -> CGFloat {
-            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        let luminance = 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
-        return luminance > 0.179 ? .black : .white
-    }
-
     static func load() -> AppearancePreferences {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              var value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        value.backgroundOpacity = clamp(value.backgroundOpacity, to: 0...1, fallback: 1)
-        value.originalFontSize = clamp(value.originalFontSize, to: 8...72, fallback: 16)
+        var value = Self()
+        if let data = UserDefaults.standard.data(forKey: storageKey),
+           let saved = try? JSONDecoder().decode(Self.self, from: data) {
+            value = saved
+        } else if let data = UserDefaults.standard.data(forKey: "appearancePreferences.v1"),
+                  let legacy = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            // Preserve the old font and background color; the new overlay starts transparent.
+            value.backgroundRGB = legacy["backgroundRGB"] as? [Double]
+            value.translationFontSize = legacy["translationFontSize"] as? Double ?? 22
+        }
+        value.backgroundOpacity = clamp(value.backgroundOpacity, to: 0...1, fallback: 0)
         value.translationFontSize = clamp(value.translationFontSize, to: 8...72, fallback: 22)
         if let rgb = value.backgroundRGB {
             value.backgroundRGB = rgb.count == 3 ? rgb.map { clamp($0, to: 0...1, fallback: 0.5) } : nil
         }
+        value.outlineRGB = value.outlineRGB.count == 3 ? value.outlineRGB.map { clamp($0, to: 0...1, fallback: 0.5) } : Self().outlineRGB
+        value.save()
         return value
     }
 
@@ -47,18 +50,17 @@ struct AppearancePreferences: Codable {
 final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate {
     private var preferences: AppearancePreferences
     private let onChange: (AppearancePreferences) -> Void
-    private let colorWell = NSColorWell()
-    private let opacitySlider = NSSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
-    private let opacityLabel = NSTextField(labelWithString: "100%")
-    private let originalField = NSTextField()
+    private let backgroundWell = NSColorWell()
+    private let outlineWell = NSColorWell()
+    private let opacitySlider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let opacityLabel = NSTextField(labelWithString: "0%")
     private let translationField = NSTextField()
-    private let originalStepper = NSStepper()
     private let translationStepper = NSStepper()
 
     init(preferences: AppearancePreferences, onChange: @escaping (AppearancePreferences) -> Void) {
         self.preferences = preferences
         self.onChange = onChange
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 330), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         panel.title = "偏好设置"
         panel.level = .floating
         panel.isReleasedWhenClosed = false
@@ -82,13 +84,9 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
             stack.trailingAnchor.constraint(equalTo: window!.contentView!.trailingAnchor, constant: -24),
             stack.topAnchor.constraint(equalTo: window!.contentView!.topAnchor, constant: 24)
         ])
-        colorWell.supportsAlpha = false
-        colorWell.target = self
-        colorWell.action = #selector(colorChanged)
-        colorWell.setAccessibilityLabel("窗口底色")
-        colorWell.widthAnchor.constraint(equalToConstant: 64).isActive = true
-        colorWell.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        stack.addArrangedSubview(row("窗口底色", controls: [colorWell, NSButton(title: "选择颜色…", target: self, action: #selector(chooseColor))]))
+        configureWell(backgroundWell, name: "窗口底色", action: #selector(backgroundChanged))
+        configureWell(outlineWell, name: "译文描边颜色", action: #selector(outlineChanged))
+        stack.addArrangedSubview(row("窗口底色", controls: [backgroundWell, NSButton(title: "选择颜色…", target: self, action: #selector(chooseBackground))]))
         opacitySlider.target = self
         opacitySlider.action = #selector(opacityChanged)
         opacitySlider.isContinuous = true
@@ -96,12 +94,38 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         opacitySlider.widthAnchor.constraint(equalToConstant: 200).isActive = true
         opacityLabel.widthAnchor.constraint(equalToConstant: 44).isActive = true
         stack.addArrangedSubview(row("底色不透明度", controls: [opacitySlider, opacityLabel]))
-        configureFontField(originalField, stepper: originalStepper, name: "原文字号", tag: 0)
-        configureFontField(translationField, stepper: translationStepper, name: "译文字号", tag: 1)
-        stack.addArrangedSubview(row("原文字号", controls: [originalField, originalStepper, NSTextField(labelWithString: "pt")]))
+        stack.addArrangedSubview(row("译文描边颜色", controls: [outlineWell, NSButton(title: "选择颜色…", target: self, action: #selector(chooseOutline))]))
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.allowsFloats = false
+        formatter.usesGroupingSeparator = false
+        formatter.minimum = 8
+        formatter.maximum = 72
+        translationField.formatter = formatter
+        translationField.delegate = self
+        translationField.target = self
+        translationField.action = #selector(fontChanged)
+        translationField.setAccessibilityLabel("译文字号")
+        translationField.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        translationStepper.minValue = 8
+        translationStepper.maxValue = 72
+        translationStepper.increment = 1
+        translationStepper.valueWraps = false
+        translationStepper.target = self
+        translationStepper.action = #selector(stepperChanged)
+        translationStepper.setAccessibilityLabel("译文字号微调")
         stack.addArrangedSubview(row("译文字号", controls: [translationField, translationStepper, NSTextField(labelWithString: "pt")]))
-        stack.addArrangedSubview(NSTextField(labelWithString: "仅底色透明；文字保持清晰。修改实时生效并自动保存。"))
+        stack.addArrangedSubview(NSTextField(labelWithString: "白色文字内里，彩色描边。底色不透明度 0% 为完全透明。"))
         stack.addArrangedSubview(NSButton(title: "恢复默认", target: self, action: #selector(restoreDefaults)))
+    }
+
+    private func configureWell(_ well: NSColorWell, name: String, action: Selector) {
+        well.supportsAlpha = false
+        well.target = self
+        well.action = action
+        well.setAccessibilityLabel(name)
+        well.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        well.heightAnchor.constraint(equalToConstant: 28).isActive = true
     }
 
     private func row(_ title: String, controls: [NSView]) -> NSStackView {
@@ -112,37 +136,12 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         return row
     }
 
-    private func configureFontField(_ field: NSTextField, stepper: NSStepper, name: String, tag: Int) {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.allowsFloats = false
-        formatter.usesGroupingSeparator = false
-        formatter.minimum = 8
-        formatter.maximum = 72
-        field.formatter = formatter
-        field.delegate = self
-        field.target = self
-        field.action = #selector(fontFieldChanged(_:))
-        field.tag = tag
-        field.setAccessibilityLabel(name)
-        field.widthAnchor.constraint(equalToConstant: 64).isActive = true
-        stepper.minValue = 8
-        stepper.maxValue = 72
-        stepper.increment = 1
-        stepper.valueWraps = false
-        stepper.tag = tag
-        stepper.target = self
-        stepper.action = #selector(fontStepperChanged(_:))
-        stepper.setAccessibilityLabel(name + "微调")
-    }
-
     private func refreshControls() {
-        colorWell.color = preferences.backgroundColor
+        backgroundWell.color = preferences.backgroundColor
+        outlineWell.color = preferences.outlineColor
         opacitySlider.doubleValue = preferences.backgroundOpacity * 100
         opacityLabel.stringValue = "\(Int(opacitySlider.doubleValue.rounded()))%"
-        originalField.integerValue = Int(preferences.originalFontSize)
         translationField.integerValue = Int(preferences.translationFontSize)
-        originalStepper.doubleValue = preferences.originalFontSize
         translationStepper.doubleValue = preferences.translationFontSize
     }
 
@@ -151,16 +150,25 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         onChange(preferences)
     }
 
-    @objc private func chooseColor() {
+    private func chooseColor(_ well: NSColorWell) {
         NSColorPanel.shared.showsAlpha = false
-        NSColorPanel.shared.color = colorWell.color
-        colorWell.activate(true)
+        NSColorPanel.shared.color = well.color
+        well.activate(true)
         NSColorPanel.shared.makeKeyAndOrderFront(nil)
     }
 
-    @objc private func colorChanged() {
-        guard let color = colorWell.color.usingColorSpace(.sRGB) else { return }
+    @objc private func chooseBackground() { chooseColor(backgroundWell) }
+    @objc private func chooseOutline() { chooseColor(outlineWell) }
+
+    @objc private func backgroundChanged() {
+        guard let color = backgroundWell.color.usingColorSpace(.sRGB) else { return }
         preferences.backgroundRGB = [Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent)]
+        publish()
+    }
+
+    @objc private func outlineChanged() {
+        guard let color = outlineWell.color.usingColorSpace(.sRGB) else { return }
+        preferences.outlineRGB = [Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent)]
         publish()
     }
 
@@ -170,36 +178,24 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         publish()
     }
 
-    @objc private func fontFieldChanged(_ field: NSTextField) {
-        let value = Double(min(72, max(8, field.integerValue)))
-        updateFont(value, tag: field.tag)
+    @objc private func fontChanged() {
+        updateFont(Double(min(72, max(8, translationField.integerValue))))
     }
 
-    func controlTextDidEndEditing(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField else { return }
-        fontFieldChanged(field)
-    }
+    func controlTextDidEndEditing(_ notification: Notification) { fontChanged() }
+    @objc private func stepperChanged() { updateFont(translationStepper.doubleValue) }
 
-    @objc private func fontStepperChanged(_ stepper: NSStepper) {
-        updateFont(stepper.doubleValue, tag: stepper.tag)
-    }
-
-    private func updateFont(_ value: Double, tag: Int) {
-        if tag == 0 {
-            preferences.originalFontSize = value
-            originalField.integerValue = Int(value)
-            originalStepper.doubleValue = value
-        } else {
-            preferences.translationFontSize = value
-            translationField.integerValue = Int(value)
-            translationStepper.doubleValue = value
-        }
+    private func updateFont(_ value: Double) {
+        preferences.translationFontSize = value
+        translationField.integerValue = Int(value)
+        translationStepper.doubleValue = value
         publish()
     }
 
     @objc private func restoreDefaults() {
         window?.makeFirstResponder(nil)
-        colorWell.deactivate()
+        backgroundWell.deactivate()
+        outlineWell.deactivate()
         NSColorPanel.shared.orderOut(nil)
         preferences = AppearancePreferences()
         refreshControls()
