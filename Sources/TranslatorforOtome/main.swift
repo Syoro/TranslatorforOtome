@@ -35,12 +35,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var fileLoadGeneration = UUID()
     private var stableText = ""
     private var lastShown = ""
+    private var pendingTextSince: UInt64?
     private var fileSummary = "尚未加载预翻译文件"
     private var regionSummary = "尚未框选对白区域"
     private var statusText = "选择预翻译文件，再框选已有投屏画面中的对白。"
     private static let lastFileKey = "lastTranslationFilePath"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DiagnosticLog.shared.record("app_start", fields: [
+            "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
+            "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
+            "bundle_id": Bundle.main.bundleIdentifier ?? "unknown",
+            "app_path": Bundle.main.bundleURL.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"),
+            "system": ProcessInfo.processInfo.operatingSystemVersionString
+        ])
+        NSSetUncaughtExceptionHandler { exception in
+            DiagnosticLog.shared.record("uncaught_exception", level: "error", fields: [
+                "name": exception.name.rawValue,
+                "call_stack": exception.callStackSymbols
+            ])
+        }
         buildMenu()
         let initialSize = SubtitleTypography.initialContentSize(fontSize: preferences.translationFontSize)
         window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 150), size: initialSize), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -105,6 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        DiagnosticLog.shared.record("window_ready", fields: [
+            "content_width": initialSize.width, "content_height": initialSize.height,
+            "font": SubtitleTypography.font(size: preferences.translationFontSize).fontName,
+            "font_size": preferences.translationFontSize, "background_opacity": preferences.backgroundOpacity
+        ])
         restoreLastFile()
     }
 
@@ -157,8 +176,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func showCurrentStatus() {
         let alert = NSAlert()
         alert.messageText = "当前状态"
-        alert.informativeText = "\(fileSummary)\n\(regionSummary)\n\(statusText)"
+        alert.informativeText = "\(fileSummary)\n\(regionSummary)\n\(statusText)\n\n日志：\(DiagnosticLog.fileURL.path)"
         alert.runModal()
+    }
+
+    @objc private func openLogsFolder() {
+        DiagnosticLog.shared.record("logs_folder_opened")
+        NSWorkspace.shared.open(DiagnosticLog.directoryURL)
     }
 
     @objc private func showCompactWindow() {
@@ -175,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appMenu = NSMenu()
         for (title, action, key) in [
             ("偏好设置…", #selector(openPreferences), ","),
+            ("打开日志文件夹", #selector(openLogsFolder), "l"),
             ("小窗口", #selector(showCompactWindow), "0"),
             ("恢复标准窗口", #selector(restoreWindowSize), "1")
         ] {
@@ -198,6 +223,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             preferencesController = PreferencesWindowController(preferences: preferences) { [weak self] updated in
                 self?.preferences = updated
                 self?.applyAppearance()
+                DiagnosticLog.shared.record("appearance_changed", fields: [
+                    "font_size": updated.translationFontSize,
+                    "background_opacity": updated.backgroundOpacity,
+                    "outline_rgb": updated.outlineRGB
+                ])
             }
         }
         preferencesController?.showWindow(nil)
@@ -230,9 +260,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func restoreLastFile() {
-        guard let path = UserDefaults.standard.string(forKey: Self.lastFileKey), !path.isEmpty else { return }
+        guard let path = UserDefaults.standard.string(forKey: Self.lastFileKey), !path.isEmpty else {
+            DiagnosticLog.shared.record("file_restore_skipped", fields: ["reason": "no_saved_file"])
+            return
+        }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            DiagnosticLog.shared.record("file_restore_missing", level: "warning", fields: ["file_name": URL(fileURLWithPath: path).lastPathComponent, "is_directory": isDirectory.boolValue])
             setStatus("上次使用的预翻译文件或所在目录不存在，请重新导入。")
             return
         }
@@ -243,15 +277,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         stopAutomatic()
         fileLoadGeneration = UUID()
         let token = fileLoadGeneration
+        let started = DispatchTime.now().uptimeNanoseconds
+        DiagnosticLog.shared.record("file_load_started", fields: ["file_name": url.lastPathComponent, "restoring": restoring])
         setStatus(restoring ? "正在恢复上次使用的预翻译文件…" : "正在读取文件…")
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try TranslationStore.load(url: url) }
             DispatchQueue.main.async {
-                guard self.fileLoadGeneration == token else { return }
+                guard self.fileLoadGeneration == token else {
+                    DiagnosticLog.shared.record("file_load_discarded", fields: ["reason": "newer_load_started"])
+                    return
+                }
                 switch result {
                 case .success(let loaded):
                     self.generation = UUID()
                     self.store = loaded
+                    DiagnosticLog.shared.record("file_load_completed", fields: [
+                        "file_name": url.lastPathComponent, "entries": loaded.entries.count,
+                        "restoring": restoring, "elapsed_ms": DiagnosticLog.milliseconds(since: started)
+                    ])
                     self.fileSummary = "\(url.lastPathComponent) · \(loaded.entries.count) 条"
                     UserDefaults.standard.set(url.path, forKey: Self.lastFileKey)
                     self.stableText = ""
@@ -259,6 +302,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.setTranslation("")
                     self.setStatus("文件已加载；可框选区域或开始识别。")
                 case .failure(let error):
+                    DiagnosticLog.shared.failure("file_load_failed", error: error, fields: [
+                        "file_name": url.lastPathComponent, "restoring": restoring,
+                        "elapsed_ms": DiagnosticLog.milliseconds(since: started), "kept_previous": !restoring && self.store != nil
+                    ])
                     if restoring || self.store == nil {
                         self.store = nil
                         self.fileSummary = "尚未加载预翻译文件"
@@ -273,9 +320,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func selectRegion() {
+        DiagnosticLog.shared.record("region_selection_started")
         stopAutomatic()
         selector.begin { [weak self] selected in
-            guard let self, let selected else { return }
+            guard let self else { return }
+            guard let selected else {
+                DiagnosticLog.shared.record("region_selection_cancelled")
+                return
+            }
+            DiagnosticLog.shared.record("region_selected", fields: [
+                "display_id": selected.displayID, "x": selected.rect.minX, "y": selected.rect.minY,
+                "width": selected.rect.width, "height": selected.rect.height
+            ])
             self.region = selected
             self.stableText = ""
             self.lastShown = ""
@@ -298,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         stableText = ""
         lastShown = ""
         configureIcon(autoButton, symbol: "pause.fill", help: "停止自动识别", action: #selector(toggleAutomatic))
+        DiagnosticLog.shared.record("automatic_started", fields: ["poll_interval_ms": 800, "required_identical_results": 2])
         timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scan(automatic: true) }
         }
@@ -305,6 +362,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func stopAutomatic() {
+        if timer != nil { DiagnosticLog.shared.record("automatic_stopped") }
+        pendingTextSince = nil
         timer?.invalidate()
         timer = nil
         configureIcon(autoButton, symbol: "play.fill", help: "开始自动识别", action: #selector(toggleAutomatic))
@@ -312,7 +371,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func scan(automatic: Bool) {
-        guard !busy else { return }
+        guard !busy else {
+            DiagnosticLog.shared.record("scan_skipped_busy", level: "debug", fields: ["automatic": automatic])
+            return
+        }
         guard let store, let region else {
             setStatus("请先加载文件并框选区域。")
             if self.store == nil { setTranslation("请选择预翻译文件") }
@@ -321,16 +383,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         busy = true
         let token = generation
+        let scanStarted = DispatchTime.now().uptimeNanoseconds
+        let scanID = UUID().uuidString
         Task {
-            defer { busy = false }
+            var metrics: [String: Any] = ["scan_id": scanID, "automatic": automatic]
+            var outcome = "cancelled"
+            defer {
+                busy = false
+                metrics["total_ms"] = DiagnosticLog.milliseconds(since: scanStarted)
+                metrics["outcome"] = outcome
+                DiagnosticLog.shared.record("scan_completed", fields: metrics)
+            }
             var failureStage = RecognitionStage.capture
             do {
+                let captureStarted = DispatchTime.now().uptimeNanoseconds
+                metrics["preflight_allowed"] = CGPreflightScreenCaptureAccess()
                 let image = try await captureRegion(region)
+                metrics["capture_ms"] = DiagnosticLog.milliseconds(since: captureStarted)
+                metrics["image_width"] = image.width
+                metrics["image_height"] = image.height
                 failureStage = .ocr
+                let ocrStarted = DispatchTime.now().uptimeNanoseconds
                 let text = try await Task.detached(priority: .userInitiated) { try recognizeJapanese(image) }.value
                 guard generation == token else { return }
+                metrics["ocr_ms"] = DiagnosticLog.milliseconds(since: ocrStarted)
+                metrics["recognized_characters"] = text.count
                 let normalized = TranslationStore.normalize(text)
                 if normalized.isEmpty {
+                    outcome = "no_text"
+                    pendingTextSince = nil
                     stableText = ""
                     lastShown = ""
                     setTranslation("")
@@ -338,25 +419,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     return
                 }
                 if automatic && normalized != stableText {
+                    outcome = "waiting_for_stability"
+                    pendingTextSince = DispatchTime.now().uptimeNanoseconds
                     stableText = normalized
                     lastShown = ""
                     setTranslation("")
                     setStatus("等待文字稳定…")
                     return
                 }
-                if automatic && normalized == lastShown { return }
+                if automatic && normalized == lastShown { outcome = "unchanged"; return }
+                if let pendingTextSince { metrics["stability_wait_ms"] = DiagnosticLog.milliseconds(since: pendingTextSince) }
+                let matchStarted = DispatchTime.now().uptimeNanoseconds
                 let match = await Task.detached(priority: .userInitiated) { store.match(text) }.value
                 guard generation == token else { return }
+                metrics["match_ms"] = DiagnosticLog.milliseconds(since: matchStarted)
+                pendingTextSince = nil
                 lastShown = normalized
                 if let match {
+                    outcome = match.exact ? "exact_match" : "fuzzy_match"
+                    metrics["match_score"] = match.score
+                    metrics["translation_characters"] = match.entry.translation.count
                     setTranslation(match.entry.translation)
                     setStatus(match.exact ? "精确匹配" : "模糊匹配 · \(Int(match.score * 100))% · 请核对游戏原文")
                 } else {
+                    outcome = "no_reliable_match"
                     setTranslation("未找到可靠译文")
                     setStatus("可能缺少记录、OCR 有误或候选过于接近；可重新框选。")
                 }
             } catch {
                 guard generation == token else { return }
+                outcome = "error"
+                metrics["failed_stage"] = failureStage.rawValue
+                DiagnosticLog.shared.failure("scan_failed", error: error, fields: [
+                    "scan_id": scanID, "stage": failureStage.rawValue,
+                    "elapsed_ms": DiagnosticLog.milliseconds(since: scanStarted),
+                    "preflight_allowed": CGPreflightScreenCaptureAccess()
+                ])
                 stopAutomatic()
                 setTranslation("识别失败，请点击状态图标查看详情")
                 setStatus(recognitionFailureMessage(error, stage: failureStage))
@@ -365,7 +463,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { stopAutomatic(); selector.cancel() }
+    func applicationWillTerminate(_ notification: Notification) {
+        stopAutomatic()
+        selector.cancel()
+        DiagnosticLog.shared.record("app_terminate")
+    }
 }
 
 MainActor.assumeIsolated {

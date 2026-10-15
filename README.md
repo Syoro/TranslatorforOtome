@@ -2,7 +2,7 @@
 
 独立的 macOS 预翻译对白查看器。已有投屏画面 → 框选对白 → Apple Vision 本地日文 OCR → 预翻译文件匹配 → 置顶译文窗。无需在线翻译服务，不捆绑任何游戏文本。新版代码启动时尝试恢复上次成功加载的预翻译文件，仅显示白色实心、细彩色外轮廓的译文。
 
-> 状态：上一批改动已获用户允许并完成部分验证；当前新增的细外描边、三行默认窗口和旧版本清理流程尚未构建或测试，`dist` 仍是前一批候选构建。须先汇报这批新改动并取得允许，才能继续验证。
+> 当前交付：0.4.0 已构建并完成打包，等待用户手动测试。根据用户最新要求，Codex 只修改代码和构建，不自动运行单元测试、基准测试或操作 UI 验证。运行时默认记录本地日志，便于根据手动测试反馈定位问题。
 
 ## 项目结构
 
@@ -10,7 +10,7 @@
 TranslatorforOtome/
 ├── .git/                         # 本地 Git 仓库：保存提交、分支和历史
 ├── .gitignore                    # 不纳入版本管理的生成文件
-├── AGENTS.md                     # 测试前汇报并取得用户许可的协作规则
+├── AGENTS.md                     # 构建交付、用户手动测试及日志规则
 ├── Package.swift                 # Swift Package 配置与模块依赖
 ├── README.md                     # 项目说明、结构、构建和使用方法
 ├── CHANGELOG.md                  # 按版本整理的更新记录
@@ -25,6 +25,7 @@ TranslatorforOtome/
 │       ├── main.swift            # 应用入口、界面、文件切换和自动识别
 │       ├── ScreenOCR.swift       # 框选、截图与日文 OCR
 │       ├── SubtitleTypography.swift # 字体、细外描边与三行窗口尺寸
+│       ├── DiagnosticLog.swift     # 本地运行日志、错误与耗时、日志轮转
 │       └── Preferences.swift     # 外观设置、偏好窗口与自动保存
 ├── Tests/
 │   ├── TranslationCoreTests/
@@ -66,6 +67,7 @@ TranslatorforOtome/
 | [ScreenOCR.swift](Sources/TranslatorforOtome/ScreenOCR.swift) | 管理各显示器上的框选面板；通过 ScreenCaptureKit 截取指定区域并排除自身应用；通过 Vision 识别与排列日文文本。调整选区、截图或 OCR 时修改。 |
 | [Preferences.swift](Sources/TranslatorforOtome/Preferences.swift) | 管理底色、不透明度、译文字号及描边颜色；创建设置窗口，使用 UserDefaults 保存与恢复偏好。调整外观设置时修改。 |
 | [SubtitleTypography.swift](Sources/TranslatorforOtome/SubtitleTypography.swift) | 优先使用本机苹方字体，先画彩色轮廓再画白字，计算当前字号的三行译文初始窗口高度。 |
+| [DiagnosticLog.swift](Sources/TranslatorforOtome/DiagnosticLog.swift) | 写入按行 JSON 日志，记录会话、阶段耗时和错误域/编号；单文件 2 MiB 轮转并保留 3 个备份，不记录截图及对白正文。 |
 | [CSQLite](Sources/CSQLite/module.modulemap) | 系统 SQLite 的桥接声明和头文件，不包含第三方 SQLite 源码。 |
 | [核心检查程序](Tests/TranslationCoreTests/main.swift) | 检查文本归一化、模糊匹配、冲突过滤、JSON 格式、文件替换、SQLite 只读和非法输入；不依赖 XCTest，可在 Command Line Tools 环境运行。 |
 | [build-app.sh](scripts/build-app.sh) | 构建 release 应用，生成 `Info.plist`，复制可执行文件并使用指定证书或本机临时签名。调整应用版本、标识或打包流程时修改。 |
@@ -91,7 +93,7 @@ git log --oneline --decorate      # 查看提交历史
 git show <提交编号>               # 查看某次提交的说明和文件差异
 ```
 
-后续更新时，同步修改相关说明与 `CHANGELOG.md`。构建、运行和测试前，必须先向用户汇报具体代码功能变化并取得明确许可（见 [AGENTS.md](AGENTS.md)）。未测试代码应标记为待验证，不宣称已经发布。提交明确的文件：
+后续更新时，同步修改相关说明与 `CHANGELOG.md`。根据最新协作规则（见 [AGENTS.md](AGENTS.md)），Codex 完成代码修改后仅构建交付，由用户手动测试；不默认执行测试脚本、基准或 UI 验证。构建成功不代表功能已经通过测试。提交明确的文件：
 
 ```sh
 git add <改动文件> CHANGELOG.md
@@ -116,7 +118,7 @@ cd TranslatorforOtome
 
 应用窗口置顶，截图排除自身窗口。它不实现投屏；请先用自己的投屏方式显示游戏。
 
-### 更新与旧版本清理（新流程待验证）
+### 更新与旧版本清理（已构建，功能待用户手动测试）
 
 通过 `./scripts/run-app.sh` 更新并启动。构建脚本先在临时目录打包、验证签名，再退出 `dist/TranslatorforOtome.app` 的旧进程并替换旧应用包；成功后移除临时旧包，安装失败或中断时尽量恢复旧包。构建或签名失败发生在替换之前，原应用不受影响。
 
@@ -187,9 +189,32 @@ SIGNING_IDENTITY="你的代码签名证书名称" ./scripts/build-app.sh
 
 从临时签名切换到证书签名后仍可能需要重新授权一次。脚本不创建证书，也不改变信任设置；指定的证书不可用时构建失败，不静默回退临时签名。固定签名身份可减少更新造成的授权失效，但不能绕过系统权限。
 
-## 验证
+## 手动测试与诊断日志
 
-先汇报本次代码功能变化并取得用户明确允许，再执行下列命令或任何 UI 测试：
+日志保存在当前用户的 **`~/Library/Logs/TranslatorforOtome/`**。可在应用菜单选择 **TranslatorforOtome → 打开日志文件夹**（**Command+L**）；状态图标的详情也显示日志路径。
+
+| 文件 | 内容 |
+| --- | --- |
+| `app.log` | 启动后自动记录的运行日志，每行一个 JSON 对象；达到 2 MiB 后轮转为 `app.log.1`，最多保留 3 个备份。 |
+| `build-日期T时间Z-进程号.log` | 每次构建与更新的独立日志，包含编译输出、签名变化、旧进程清理、应用替换和本应用授权清理结果。文件名时间为 UTC（Z）。 |
+
+运行日志的时间戳使用 `+08:00`，包含会话 ID、进程号、事件和结构化字段：
+
+- `app_start` / `window_ready`：版本、系统、应用路径、字体和初始尺寸。
+- `file_load_*` / `file_restore_*`：文件名、记录数、是否为自动恢复、耗时及错误域/编号；不记录完整预翻译路径或内容。
+- `region_selected`：显示器、选区位置和尺寸；不保存截图。
+- `automatic_started` / `automatic_stopped`：识别启停和当前轮询间隔。
+- `scan_completed`：截图、OCR、稳定等待、匹配及单次总耗时（毫秒），图像像素尺寸、字符数和匹配状态/分数；**不记录识别原文或译文正文**。
+- `scan_failed`：失败阶段、系统权限预检结果、错误域及编号和底层错误链。权限预检仅用于诊断，不直接决定是否允许截图。
+- `appearance_changed` / `app_terminate`：样式修改与正常退出。未捕获的 Objective-C 异常记录名称和调用栈；这不替代 macOS 自身的完整崩溃报告。
+
+请你手动重点查看：白色实心字与细彩色外沿是否符合预期、初始窗口是否约为三行、六个图标和悬停说明是否正常、重启是否恢复文件，以及新版的录屏授权是否可用。出现问题时，告诉我操作和大概时间，我会读取对应 `app.log` 与构建日志定位；如果程序直接崩溃，再结合 `~/Library/Logs/DiagnosticReports/` 下本应用的系统报告。
+
+OCR 的实际耗时会随你的手动使用记录，当前未运行新的 OCR 基准，也没有宣称速度已提升。后续根据真实日志决定优化点。
+
+## 开发检查脚本（不自动执行）
+
+保留以下脚本供开发参考；根据用户最新要求，Codex 不自动执行，界面及功能由用户手动测试：
 
 ```sh
 swift run --disable-sandbox TranslationCoreChecks

@@ -1,5 +1,11 @@
 #!/bin/zsh
 set -eu
+umask 077
+log_dir="$HOME/Library/Logs/TranslatorforOtome"
+mkdir -p "$log_dir"
+build_log="$log_dir/build-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+exec > >(tee -a "$build_log") 2>&1
+print "[build] started=$(date -u +%Y-%m-%dT%H:%M:%SZ) log=$build_log"
 cd "${0:A:h}/.."
 swift build -c release --product TranslatorforOtome --disable-sandbox
 binary_dir=$(swift build -c release --show-bin-path)
@@ -8,6 +14,7 @@ installed="$PWD/dist/TranslatorforOtome.app"
 stage_dir=$(mktemp -d "$PWD/dist/.otome-update.XXXXXX")
 cleanup_update() {
     local update_status=$?
+    print "[update] exit_status=$update_status finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [[ ! -e "$installed" && -d "$stage_dir/previous.app" ]]; then
         mv "$stage_dir/previous.app" "$installed" || true
     fi
@@ -53,8 +60,11 @@ if [[ -e "$installed" ]]; then
     previous_requirement=$(codesign -d -r- "$installed" 2>&1 | sed -n 's/^.*designated => //p')
 fi
 next_requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^.*designated => //p')
+print "[update] previous_requirement=$previous_requirement"
+print "[update] next_requirement=$next_requirement"
 xcrun swiftc -O -module-cache-path "$PWD/.build/update-modules" scripts/app-lifecycle.swift -o "$stage_dir/app-lifecycle"
 "$stage_dir/app-lifecycle" local.TranslatorforOtome "$installed"
+print "[update] old process cleanup completed; replacing package"
 if [[ -d "$installed" ]]; then
     mv "$installed" "$stage_dir/previous.app"
 fi
@@ -71,6 +81,7 @@ fi
 # Reset only after a successful replacement whose signing requirement changed.
 # This revokes this app's stale approval; it cannot grant the new version access.
 if [[ -n "$previous_requirement" && "$previous_requirement" != "$next_requirement" ]]; then
+    print "[update] signing requirement changed; resetting only local.TranslatorforOtome ScreenCapture approval"
     if /usr/bin/tccutil reset ScreenCapture local.TranslatorforOtome; then
         print "已清理本应用旧签名对应的录屏授权；首次识别时请为当前版本重新授权。"
     else
@@ -81,3 +92,4 @@ if [[ "$signing_identity" == "-" ]]; then
     print "当前为临时签名；代码更新后可能需要重新授予录屏权限。固定证书可减少更新后的重新授权。"
 fi
 print "安装完成，管理路径只保留当前版本：$installed"
+print "构建与更新日志：$build_log"

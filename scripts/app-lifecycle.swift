@@ -11,12 +11,19 @@ let identifier = CommandLine.arguments[1]
 let managedURL = URL(fileURLWithPath: CommandLine.arguments[2]).resolvingSymlinksInPath().standardizedFileURL
 let applications = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
 let managed = applications.filter { $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == managedURL }
-for app in managed { _ = app.terminate() }
+print("[lifecycle] managed_processes=\(managed.count) other_instances=\(applications.count - managed.count)")
+for app in managed {
+    print("[lifecycle] terminating pid=\(app.processIdentifier)")
+    _ = app.terminate()
+}
 let deadline = Date().addingTimeInterval(5)
 while managed.contains(where: { !$0.isTerminated }) && Date() < deadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
 }
-for app in managed where !app.isTerminated { _ = app.forceTerminate() }
+for app in managed where !app.isTerminated {
+    print("[lifecycle] forcing termination pid=\(app.processIdentifier)")
+    _ = app.forceTerminate()
+}
 let forceDeadline = Date().addingTimeInterval(2)
 while managed.contains(where: { !$0.isTerminated }) && Date() < forceDeadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
