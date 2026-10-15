@@ -14,6 +14,14 @@ public struct TranslationMatch {
     public let entry: TranslationEntry
     public let score: Double
     public let exact: Bool
+    public let partial: Bool
+
+    public init(entry: TranslationEntry, score: Double, exact: Bool, partial: Bool = false) {
+        self.entry = entry
+        self.score = score
+        self.exact = exact
+        self.partial = partial
+    }
 }
 
 public enum StoreError: LocalizedError {
@@ -29,6 +37,7 @@ public final class TranslationStore {
     private let normalized: [[Character]]
     private let exactIndex: [String: [Int]]
     private let lengths: [Int: [Int]]
+    private let prefixIndex: [String: [Int]]
 
     public init(entries: [TranslationEntry]) throws {
         let usable = entries.filter { !Self.normalize($0.source).isEmpty && !$0.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -37,12 +46,15 @@ public final class TranslationStore {
         normalized = usable.map { Array(Self.normalize($0.source)) }
         var index: [String: [Int]] = [:]
         var buckets: [Int: [Int]] = [:]
+        var prefixes: [String: [Int]] = [:]
         for (i, text) in normalized.enumerated() {
             index[String(text), default: []].append(i)
             buckets[text.count, default: []].append(i)
+            if text.count >= 8 { prefixes[String(text.prefix(8)), default: []].append(i) }
         }
         exactIndex = index
         lengths = buckets
+        prefixIndex = prefixes
     }
 
     public static func load(url: URL) throws -> TranslationStore {
@@ -130,6 +142,34 @@ public final class TranslationStore {
             Self.normalize(entries[$0.0].source) != Self.normalize(entries[best.0].source) || entries[$0.0].translation != entries[best.0].translation
         }), best.1 - next.1 < ambiguityMargin { return nil }
         return TranslationMatch(entry: entries[best.0], score: best.1, exact: false)
+    }
+
+    /// For typewriter dialogue: only a unique, exact normalized prefix is safe
+    /// to expand. Coverage is how much of the stored sentence is already visible,
+    /// not a fuzzy similarity score. Shorter candidates do not win over longer
+    /// alternatives that share the same prefix, even below the coverage cutoff.
+    public func matchProgressive(_ text: String, minimumCoverage: Double = 0.70) -> TranslationMatch? {
+        let key = Self.normalize(text)
+        if let indices = exactIndex[key] {
+            guard Set(indices.map { entries[$0].translation }).count == 1 else { return nil }
+            return TranslationMatch(entry: entries[indices[0]], score: 1, exact: true)
+        }
+        let query = Array(key)
+        guard query.count >= 8 else { return nil }
+        var candidate: Int?
+        for index in prefixIndex[String(query.prefix(8))] ?? [] {
+            let source = normalized[index]
+            guard source.count > query.count, source.starts(with: query) else { continue }
+            if let previous = candidate {
+                guard normalized[previous] == source,
+                      entries[previous].translation == entries[index].translation else { return nil }
+            } else { candidate = index }
+        }
+        guard let index = candidate else { return nil }
+        let coverage = Double(query.count) / Double(normalized[index].count)
+        let cutoff = minimumCoverage.isFinite ? min(0.95, max(0.50, minimumCoverage)) : 0.70
+        guard coverage >= cutoff else { return nil }
+        return TranslationMatch(entry: entries[index], score: coverage, exact: false, partial: true)
     }
 
     private static func distance(_ a: [Character], _ b: [Character], limit: Int) -> Int {

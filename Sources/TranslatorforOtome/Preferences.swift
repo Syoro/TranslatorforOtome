@@ -5,11 +5,15 @@ struct AppearancePreferences: Codable {
     var backgroundOpacity: Double = 0
     var outlineRGB: [Double] = [0.1, 0.6, 1]
     var outlineWidth: Double = 0.7
+    var iconOpacity: Double = 1
+    var progressiveEnabled: Bool = true
+    var progressiveCoverage: Double = 0.70
     var translationFontSize: Double = 22
     private static let storageKey = "appearancePreferences.v2"
 
     private enum CodingKeys: String, CodingKey {
         case backgroundRGB, backgroundOpacity, outlineRGB, outlineWidth, translationFontSize
+        case iconOpacity, progressiveEnabled, progressiveCoverage
     }
 
     init() {}
@@ -20,6 +24,9 @@ struct AppearancePreferences: Codable {
         backgroundOpacity = try values.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0
         outlineRGB = try values.decodeIfPresent([Double].self, forKey: .outlineRGB) ?? [0.1, 0.6, 1]
         outlineWidth = try values.decodeIfPresent(Double.self, forKey: .outlineWidth) ?? 0.7
+        iconOpacity = try values.decodeIfPresent(Double.self, forKey: .iconOpacity) ?? 1
+        progressiveEnabled = try values.decodeIfPresent(Bool.self, forKey: .progressiveEnabled) ?? true
+        progressiveCoverage = try values.decodeIfPresent(Double.self, forKey: .progressiveCoverage) ?? 0.70
         translationFontSize = try values.decodeIfPresent(Double.self, forKey: .translationFontSize) ?? 22
     }
 
@@ -43,6 +50,8 @@ struct AppearancePreferences: Codable {
             value.translationFontSize = legacy["translationFontSize"] as? Double ?? 22
         }
         value.backgroundOpacity = clamp(value.backgroundOpacity, to: 0...1, fallback: 0)
+        value.iconOpacity = clamp(value.iconOpacity, to: 0...1, fallback: 1)
+        value.progressiveCoverage = clamp(value.progressiveCoverage, to: 0.50...0.95, fallback: 0.70)
         value.outlineWidth = clamp(value.outlineWidth, to: 0...4, fallback: 0.7)
         value.translationFontSize = clamp(value.translationFontSize, to: 8...72, fallback: 22)
         if let rgb = value.backgroundRGB {
@@ -73,13 +82,18 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
     private let opacityLabel = NSTextField(labelWithString: "0%")
     private let outlineSlider = NSSlider(value: 0.7, minValue: 0, maxValue: 4, target: nil, action: nil)
     private let outlineWidthField = NSTextField()
+    private let iconOpacitySlider = NSSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let iconOpacityLabel = NSTextField(labelWithString: "100%")
+    private let progressiveToggle = NSButton(checkboxWithTitle: "逐字对白提前显示", target: nil, action: nil)
+    private let coverageSlider = NSSlider(value: 70, minValue: 50, maxValue: 95, target: nil, action: nil)
+    private let coverageLabel = NSTextField(labelWithString: "70%")
     private let translationField = NSTextField()
     private let translationStepper = NSStepper()
 
     init(preferences: AppearancePreferences, onChange: @escaping (AppearancePreferences) -> Void) {
         self.preferences = preferences
         self.onChange = onChange
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 390), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         panel.title = "偏好设置"
         panel.level = .floating
         panel.isReleasedWhenClosed = false
@@ -153,8 +167,27 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         translationStepper.action = #selector(stepperChanged)
         translationStepper.setAccessibilityLabel("译文字号微调")
         stack.addArrangedSubview(row("译文字号", controls: [translationField, translationStepper, NSTextField(labelWithString: "pt")]))
+        configurePercentSlider(iconOpacitySlider, label: iconOpacityLabel, name: "图标不透明度", action: #selector(iconOpacityChanged))
+        stack.addArrangedSubview(row("图标不透明度", controls: [iconOpacitySlider, iconOpacityLabel]))
+        progressiveToggle.target = self
+        progressiveToggle.action = #selector(progressiveChanged)
+        stack.addArrangedSubview(progressiveToggle)
+        configurePercentSlider(coverageSlider, label: coverageLabel, name: "提前显示比例", action: #selector(coverageChanged))
+        stack.addArrangedSubview(row("提前显示比例", controls: [coverageSlider, coverageLabel]))
+        let explanation = NSTextField(wrappingLabelWithString: "逐字对白需至少 8 字、开头一致且候选唯一；比例按整句已出现字数计算。图标颜色跟随描边；隐藏后可用 ⌘, 打开设置。")
+        explanation.widthAnchor.constraint(equalToConstant: 472).isActive = true
+        stack.addArrangedSubview(explanation)
         stack.addArrangedSubview(NSTextField(labelWithString: "白色字心。描边 0 pt 为关闭；底色不透明度 0% 为全透明。"))
         stack.addArrangedSubview(NSButton(title: "恢复默认", target: self, action: #selector(restoreDefaults)))
+    }
+
+    private func configurePercentSlider(_ slider: NSSlider, label: NSTextField, name: String, action: Selector) {
+        slider.target = self
+        slider.action = action
+        slider.isContinuous = true
+        slider.setAccessibilityLabel(name)
+        slider.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        label.widthAnchor.constraint(equalToConstant: 44).isActive = true
     }
 
     private func configureWell(_ well: NSColorWell, name: String, action: Selector) {
@@ -183,6 +216,12 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         opacityLabel.stringValue = "\(Int(opacitySlider.doubleValue.rounded()))%"
         translationField.integerValue = Int(preferences.translationFontSize)
         translationStepper.doubleValue = preferences.translationFontSize
+        iconOpacitySlider.doubleValue = preferences.iconOpacity * 100
+        iconOpacityLabel.stringValue = "\(Int(iconOpacitySlider.doubleValue.rounded()))%"
+        progressiveToggle.state = preferences.progressiveEnabled ? .on : .off
+        coverageSlider.doubleValue = preferences.progressiveCoverage * 100
+        coverageLabel.stringValue = "\(Int(coverageSlider.doubleValue.rounded()))%"
+        coverageSlider.isEnabled = preferences.progressiveEnabled
     }
 
     private func publish() {
@@ -215,6 +254,24 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
     @objc private func opacityChanged() {
         preferences.backgroundOpacity = opacitySlider.doubleValue / 100
         opacityLabel.stringValue = "\(Int(opacitySlider.doubleValue.rounded()))%"
+        publish()
+    }
+
+    @objc private func iconOpacityChanged() {
+        preferences.iconOpacity = iconOpacitySlider.doubleValue.rounded() / 100
+        iconOpacityLabel.stringValue = "\(Int((preferences.iconOpacity * 100).rounded()))%"
+        publish()
+    }
+
+    @objc private func progressiveChanged() {
+        preferences.progressiveEnabled = progressiveToggle.state == .on
+        coverageSlider.isEnabled = preferences.progressiveEnabled
+        publish()
+    }
+
+    @objc private func coverageChanged() {
+        preferences.progressiveCoverage = coverageSlider.doubleValue.rounded() / 100
+        coverageLabel.stringValue = "\(Int((preferences.progressiveCoverage * 100).rounded()))%"
         publish()
     }
 

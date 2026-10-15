@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var preferencesController: PreferencesWindowController?
     private let translation = NSTextView()
     private let subtitleLayoutManager = SubtitleLayoutManager()
+    private var toolbarButtons: [NSButton] = []
     private let autoButton = NSButton()
     private let statusButton = NSButton()
     private var translationScroll: NSScrollView!
@@ -78,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ])
         let controls = NSStackView()
         controls.spacing = 8
+        controls.widthAnchor.constraint(equalToConstant: 6 * 28 + 5 * 8).isActive = true
         controls.heightAnchor.constraint(equalToConstant: 26).isActive = true
         controls.setHuggingPriority(.required, for: .vertical)
         controls.addArrangedSubview(iconButton(symbol: "folder", help: "打开或替换预翻译文件", action: #selector(openFile)))
@@ -123,7 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "content_width": initialSize.width, "content_height": initialSize.height,
             "font": SubtitleTypography.font(size: preferences.translationFontSize).fontName,
             "font_size": preferences.translationFontSize, "background_opacity": preferences.backgroundOpacity,
-            "outline_width": preferences.outlineWidth
+            "outline_width": preferences.outlineWidth,
+            "icon_opacity": preferences.iconOpacity, "toolbar_buttons": toolbarButtons.count,
+            "progressive_enabled": preferences.progressiveEnabled, "progressive_coverage": preferences.progressiveCoverage
         ])
         restoreLastFile()
     }
@@ -137,13 +141,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func configureIcon(_ button: NSButton, symbol: String, help: String, action: Selector) {
         button.title = ""
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)
-        button.image = image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)) ?? NSImage(named: NSImage.actionTemplateName)
+        button.image = image?.withSymbolConfiguration(iconConfiguration()) ?? NSImage(named: NSImage.actionTemplateName)
         button.imagePosition = .imageOnly
-        button.contentTintColor = .controlAccentColor
-        button.bezelStyle = .texturedRounded
-        button.wantsLayer = true
-        button.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor
-        button.layer?.cornerRadius = 5
+        button.isBordered = false
+        button.imageScaling = .scaleProportionallyDown
+        button.contentTintColor = preferences.outlineColor
+        button.alphaValue = preferences.iconOpacity
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .vertical)
+        if !toolbarButtons.contains(where: { $0 === button }) { toolbarButtons.append(button) }
         button.target = self
         button.action = action
         button.toolTip = help
@@ -154,6 +160,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             width.isActive = true
             button.heightAnchor.constraint(equalToConstant: 26).isActive = true
         }
+    }
+
+    private func iconConfiguration() -> NSImage.SymbolConfiguration {
+        NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [preferences.outlineColor]))
     }
 
     private func setStatus(_ text: String) {
@@ -230,13 +241,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openPreferences() {
         if preferencesController == nil {
             preferencesController = PreferencesWindowController(preferences: preferences) { [weak self] updated in
-                self?.preferences = updated
-                self?.applyAppearance()
+                guard let self else { return }
+                if self.preferences.progressiveEnabled != updated.progressiveEnabled || self.preferences.progressiveCoverage != updated.progressiveCoverage {
+                    self.generation = UUID()
+                    self.stableText = ""
+                    self.lastShown = ""
+                    self.pendingTextSince = nil
+                }
+                self.preferences = updated
+                self.applyAppearance()
                 DiagnosticLog.shared.record("appearance_changed", fields: [
                     "font_size": updated.translationFontSize,
                     "background_opacity": updated.backgroundOpacity,
                     "outline_rgb": updated.outlineRGB,
-                    "outline_width": updated.outlineWidth
+                    "outline_width": updated.outlineWidth,
+                    "icon_opacity": updated.iconOpacity,
+                    "progressive_enabled": updated.progressiveEnabled,
+                    "progressive_coverage": updated.progressiveCoverage
                 ])
             }
         }
@@ -253,6 +274,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         translation.drawsBackground = false
         translationScroll.drawsBackground = false
         translationScroll.contentView.drawsBackground = false
+        for button in toolbarButtons {
+            button.contentTintColor = preferences.outlineColor
+            button.image = button.image?.withSymbolConfiguration(iconConfiguration())
+            button.alphaValue = preferences.iconOpacity
+            button.needsDisplay = true
+        }
         setTranslation(translation.string)
         window.contentView?.needsDisplay = true
         window.invalidateShadow()
@@ -395,6 +422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let token = generation
         let scanStarted = DispatchTime.now().uptimeNanoseconds
         let scanID = UUID().uuidString
+        let progressiveEnabled = preferences.progressiveEnabled
+        let progressiveCoverage = preferences.progressiveCoverage
         Task {
             var metrics: [String: Any] = ["scan_id": scanID, "automatic": automatic]
             var outcome = "cancelled"
@@ -428,6 +457,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     setStatus("选区内未识别到文字。")
                     return
                 }
+                if automatic && normalized == lastShown { outcome = "unchanged"; return }
+                if progressiveEnabled {
+                    let started = DispatchTime.now().uptimeNanoseconds
+                    let early = await Task.detached(priority: .userInitiated) {
+                        store.matchProgressive(text, minimumCoverage: progressiveCoverage)
+                    }.value
+                    guard generation == token else { return }
+                    metrics["progressive_match_ms"] = DiagnosticLog.milliseconds(since: started)
+                    if let early {
+                        outcome = early.partial ? "prefix_match" : "exact_match"
+                        metrics["match_score"] = early.score
+                        metrics["translation_characters"] = early.entry.translation.count
+                        if early.partial { metrics["prefix_coverage"] = early.score }
+                        stableText = normalized
+                        lastShown = normalized
+                        pendingTextSince = nil
+                        // Keep an early translation while this same sentence grows.
+                        if translation.string != early.entry.translation { setTranslation(early.entry.translation) }
+                        setStatus(early.partial ? "逐字匹配 · 已出现 \(Int(early.score * 100))% · 提前显示完整译文" : "精确匹配")
+                        return
+                    }
+                }
                 if automatic && normalized != stableText {
                     outcome = "waiting_for_stability"
                     pendingTextSince = DispatchTime.now().uptimeNanoseconds
@@ -437,7 +488,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     setStatus("等待文字稳定…")
                     return
                 }
-                if automatic && normalized == lastShown { outcome = "unchanged"; return }
                 if let pendingTextSince { metrics["stability_wait_ms"] = DiagnosticLog.milliseconds(since: pendingTextSince) }
                 let matchStarted = DispatchTime.now().uptimeNanoseconds
                 let match = await Task.detached(priority: .userInitiated) { store.match(text) }.value
