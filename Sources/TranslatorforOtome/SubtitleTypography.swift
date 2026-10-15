@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 
 /// Use a normal, readable Chinese typeface. The outline is a rendering effect,
 /// rather than a hollow font whose counters would stay transparent.
@@ -29,20 +28,34 @@ enum SubtitleTypography {
 /// covers the inward half of the stroke, leaving a single fine outer contour.
 final class SubtitleLayoutManager: NSLayoutManager {
     var outlineColor: NSColor = .systemBlue
+    /// Visible width outside the white glyph, in points.
+    var outlineWidth: CGFloat = 0.7
+    var needsDrawDiagnostic = true
 
     override func showCGGlyphs(_ glyphs: UnsafePointer<CGGlyph>, positions: UnsafePointer<CGPoint>, count glyphCount: Int, font: NSFont, textMatrix: CGAffineTransform, attributes: [NSAttributedString.Key: Any], in context: CGContext) {
-        let actualFont = CTFontCreateWithName(font.fontName as CFString, font.pointSize, nil)
+        // TextKit supplies the actual fallback font, positions and configured
+        // graphics context. Keep that configuration instead of recreating a
+        // Core Text font and replacing its text matrix (which hid the glyphs).
         context.saveGState()
-        context.textMatrix = textMatrix
-        context.setLineJoin(.round)
-        context.setLineCap(.round)
-        context.setLineWidth(min(1.8, max(1, font.pointSize * 0.055)))
-        context.setStrokeColor((outlineColor.usingColorSpace(.sRGB) ?? .systemBlue).cgColor)
-        context.setTextDrawingMode(.stroke)
-        CTFontDrawGlyphs(actualFont, glyphs, positions, glyphCount, context)
+        defer { context.restoreGState() }
+        if outlineWidth > 0 {
+            context.setLineJoin(.round)
+            context.setLineCap(.round)
+            context.setLineWidth(outlineWidth * 2)
+            context.setStrokeColor((outlineColor.usingColorSpace(.sRGB) ?? .systemBlue).cgColor)
+            context.setTextDrawingMode(.stroke)
+            super.showCGGlyphs(glyphs, positions: positions, count: glyphCount, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
+        }
         context.setFillColor(NSColor.white.cgColor)
         context.setTextDrawingMode(.fill)
-        CTFontDrawGlyphs(actualFont, glyphs, positions, glyphCount, context)
-        context.restoreGState()
+        super.showCGGlyphs(glyphs, positions: positions, count: glyphCount, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
+        if needsDrawDiagnostic && glyphCount > 0 {
+            needsDrawDiagnostic = false
+            DiagnosticLog.shared.record("subtitle_draw", fields: [
+                "glyph_count": glyphCount, "font": font.fontName,
+                "font_size": font.pointSize, "outline_width": outlineWidth,
+                "renderer": "textkit-native"
+            ])
+        }
     }
 }

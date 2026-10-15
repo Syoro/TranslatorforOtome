@@ -122,7 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DiagnosticLog.shared.record("window_ready", fields: [
             "content_width": initialSize.width, "content_height": initialSize.height,
             "font": SubtitleTypography.font(size: preferences.translationFontSize).fontName,
-            "font_size": preferences.translationFontSize, "background_opacity": preferences.backgroundOpacity
+            "font_size": preferences.translationFontSize, "background_opacity": preferences.backgroundOpacity,
+            "outline_width": preferences.outlineWidth
         ])
         restoreLastFile()
     }
@@ -169,8 +170,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .paragraphStyle: paragraph
         ]
         subtitleLayoutManager.outlineColor = preferences.outlineColor
+        subtitleLayoutManager.outlineWidth = preferences.outlineWidth
+        subtitleLayoutManager.needsDrawDiagnostic = true
         translation.typingAttributes = attributes
         translation.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+        translation.needsDisplay = true
+        DiagnosticLog.shared.record("translation_updated", fields: [
+            "character_count": text.count, "view_width": translation.bounds.width,
+            "view_height": translation.bounds.height, "outline_width": preferences.outlineWidth,
+            "font_size": preferences.translationFontSize
+        ])
     }
 
     @objc private func showCurrentStatus() {
@@ -226,7 +235,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DiagnosticLog.shared.record("appearance_changed", fields: [
                     "font_size": updated.translationFontSize,
                     "background_opacity": updated.backgroundOpacity,
-                    "outline_rgb": updated.outlineRGB
+                    "outline_rgb": updated.outlineRGB,
+                    "outline_width": updated.outlineWidth
                 ])
             }
         }

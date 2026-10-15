@@ -4,8 +4,24 @@ struct AppearancePreferences: Codable {
     var backgroundRGB: [Double]? = nil
     var backgroundOpacity: Double = 0
     var outlineRGB: [Double] = [0.1, 0.6, 1]
+    var outlineWidth: Double = 0.7
     var translationFontSize: Double = 22
     private static let storageKey = "appearancePreferences.v2"
+
+    private enum CodingKeys: String, CodingKey {
+        case backgroundRGB, backgroundOpacity, outlineRGB, outlineWidth, translationFontSize
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        backgroundRGB = try values.decodeIfPresent([Double].self, forKey: .backgroundRGB)
+        backgroundOpacity = try values.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0
+        outlineRGB = try values.decodeIfPresent([Double].self, forKey: .outlineRGB) ?? [0.1, 0.6, 1]
+        outlineWidth = try values.decodeIfPresent(Double.self, forKey: .outlineWidth) ?? 0.7
+        translationFontSize = try values.decodeIfPresent(Double.self, forKey: .translationFontSize) ?? 22
+    }
 
     var backgroundColor: NSColor { color(backgroundRGB, fallback: .windowBackgroundColor) }
     var outlineColor: NSColor { color(outlineRGB, fallback: .systemBlue) }
@@ -27,6 +43,7 @@ struct AppearancePreferences: Codable {
             value.translationFontSize = legacy["translationFontSize"] as? Double ?? 22
         }
         value.backgroundOpacity = clamp(value.backgroundOpacity, to: 0...1, fallback: 0)
+        value.outlineWidth = clamp(value.outlineWidth, to: 0...4, fallback: 0.7)
         value.translationFontSize = clamp(value.translationFontSize, to: 8...72, fallback: 22)
         if let rgb = value.backgroundRGB {
             value.backgroundRGB = rgb.count == 3 ? rgb.map { clamp($0, to: 0...1, fallback: 0.5) } : nil
@@ -54,13 +71,15 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
     private let outlineWell = NSColorWell()
     private let opacitySlider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let opacityLabel = NSTextField(labelWithString: "0%")
+    private let outlineSlider = NSSlider(value: 0.7, minValue: 0, maxValue: 4, target: nil, action: nil)
+    private let outlineWidthField = NSTextField()
     private let translationField = NSTextField()
     private let translationStepper = NSStepper()
 
     init(preferences: AppearancePreferences, onChange: @escaping (AppearancePreferences) -> Void) {
         self.preferences = preferences
         self.onChange = onChange
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 330), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 390), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         panel.title = "偏好设置"
         panel.level = .floating
         panel.isReleasedWhenClosed = false
@@ -95,6 +114,25 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         opacityLabel.widthAnchor.constraint(equalToConstant: 44).isActive = true
         stack.addArrangedSubview(row("底色不透明度", controls: [opacitySlider, opacityLabel]))
         stack.addArrangedSubview(row("译文描边颜色", controls: [outlineWell, NSButton(title: "选择颜色…", target: self, action: #selector(chooseOutline))]))
+        outlineSlider.target = self
+        outlineSlider.action = #selector(outlineSliderChanged)
+        outlineSlider.isContinuous = true
+        outlineSlider.setAccessibilityLabel("译文描边粗细")
+        outlineSlider.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        let widthFormatter = NumberFormatter()
+        widthFormatter.numberStyle = .decimal
+        widthFormatter.usesGroupingSeparator = false
+        widthFormatter.minimumFractionDigits = 0
+        widthFormatter.maximumFractionDigits = 1
+        widthFormatter.minimum = 0
+        widthFormatter.maximum = 4
+        outlineWidthField.formatter = widthFormatter
+        outlineWidthField.delegate = self
+        outlineWidthField.target = self
+        outlineWidthField.action = #selector(outlineWidthChanged)
+        outlineWidthField.setAccessibilityLabel("译文描边粗细数值，0 至 4 点")
+        outlineWidthField.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        stack.addArrangedSubview(row("译文描边粗细", controls: [outlineSlider, outlineWidthField, NSTextField(labelWithString: "pt")]))
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         formatter.allowsFloats = false
@@ -115,7 +153,7 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         translationStepper.action = #selector(stepperChanged)
         translationStepper.setAccessibilityLabel("译文字号微调")
         stack.addArrangedSubview(row("译文字号", controls: [translationField, translationStepper, NSTextField(labelWithString: "pt")]))
-        stack.addArrangedSubview(NSTextField(labelWithString: "白色文字内里，彩色描边。底色不透明度 0% 为完全透明。"))
+        stack.addArrangedSubview(NSTextField(labelWithString: "白色字心。描边 0 pt 为关闭；底色不透明度 0% 为全透明。"))
         stack.addArrangedSubview(NSButton(title: "恢复默认", target: self, action: #selector(restoreDefaults)))
     }
 
@@ -139,6 +177,8 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
     private func refreshControls() {
         backgroundWell.color = preferences.backgroundColor
         outlineWell.color = preferences.outlineColor
+        outlineSlider.doubleValue = preferences.outlineWidth
+        outlineWidthField.doubleValue = preferences.outlineWidth
         opacitySlider.doubleValue = preferences.backgroundOpacity * 100
         opacityLabel.stringValue = "\(Int(opacitySlider.doubleValue.rounded()))%"
         translationField.integerValue = Int(preferences.translationFontSize)
@@ -182,7 +222,22 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         updateFont(Double(min(72, max(8, translationField.integerValue))))
     }
 
-    func controlTextDidEndEditing(_ notification: Notification) { fontChanged() }
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField else { return }
+        if field === outlineWidthField { outlineWidthChanged() }
+        else if field === translationField { fontChanged() }
+    }
+
+    @objc private func outlineSliderChanged() { updateOutlineWidth(outlineSlider.doubleValue) }
+    @objc private func outlineWidthChanged() { updateOutlineWidth(outlineWidthField.doubleValue) }
+
+    private func updateOutlineWidth(_ value: Double) {
+        let finite = value.isFinite ? value : 0.7
+        preferences.outlineWidth = (min(4, max(0, finite)) * 10).rounded() / 10
+        outlineSlider.doubleValue = preferences.outlineWidth
+        outlineWidthField.doubleValue = preferences.outlineWidth
+        publish()
+    }
     @objc private func stepperChanged() { updateFont(translationStepper.doubleValue) }
 
     private func updateFont(_ value: Double) {
