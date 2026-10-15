@@ -231,3 +231,8 @@ swift run --disable-sandbox TranslatorforOtome --check-file "/绝对路径/预�
 ```
 
 设计见 [docs/design.md](docs/design.md)，实际检查结果见 [docs/verification.md](docs/verification.md)。从 LunaTranslator 衍生的预翻译格式处理逻辑遵循原项目 GPL-3.0；许可证见 [LICENSE](LICENSE)。
+
+
+## 免费 OCR 与模糊匹配改进调研
+
+已整理 [免费 OCR 候选、来源及模糊匹配方案](docs/plans/2026-10-15-free-ocr-fuzzy-research.md)：优先改善允许错漏的前缀匹配，再增加可选本地 Manga OCR 后端；PaddleOCR、Tesseract 与 OCR.space 为备选。该文档是调研方案，尚未安装模型、接入服务或改变 0.5.0 行为，未运行测试。
