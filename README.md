@@ -1,8 +1,8 @@
 # TranslatorforOtome
 
-独立的 macOS 预翻译对白查看器。已有投屏画面 → 框选对白 → Apple Vision 本地日文 OCR → 预翻译文件匹配 → 置顶译文窗。无需在线翻译服务，不捆绑任何游戏文本。新版代码启动时尝试恢复上次成功加载的预翻译文件，仅显示白色填充、彩色描边的译文。
+独立的 macOS 预翻译对白查看器。已有投屏画面 → 框选对白 → Apple Vision 本地日文 OCR → 预翻译文件匹配 → 置顶译文窗。无需在线翻译服务，不捆绑任何游戏文本。新版代码启动时尝试恢复上次成功加载的预翻译文件，仅显示白色实心、细彩色外轮廓的译文。
 
-> 当前源代码包含待测试的界面与文件恢复改动；`dist` 中仍是此前构建的应用。按照用户要求，需先汇报改动并取得允许，才可构建、运行或测试。
+> 状态：上一批改动已获用户允许并完成部分验证；当前新增的细外描边、三行默认窗口和旧版本清理流程尚未构建或测试，`dist` 仍是前一批候选构建。须先汇报这批新改动并取得允许，才能继续验证。
 
 ## 项目结构
 
@@ -24,15 +24,24 @@ TranslatorforOtome/
 │   └── TranslatorforOtome/
 │       ├── main.swift            # 应用入口、界面、文件切换和自动识别
 │       ├── ScreenOCR.swift       # 框选、截图与日文 OCR
+│       ├── SubtitleTypography.swift # 字体、细外描边与三行窗口尺寸
 │       └── Preferences.swift     # 外观设置、偏好窗口与自动保存
 ├── Tests/
 │   ├── TranslationCoreTests/
 │   │   └── main.swift            # 可独立运行的核心功能检查
+│   ├── AppearanceChecks/
+│   │   └── main.swift            # 透明默认值、迁移及外观保存检查
+│   ├── OCRBenchmark/
+│   │   └── main.swift            # 合成图片 OCR 耗时基线（尚未执行）
 │   └── ScreenCaptureErrorChecks/
 │       └── main.swift            # 权限、截图和 OCR 错误分类检查
 ├── scripts/
 │   ├── build-app.sh              # 编译、生成并签名 .app
-│   └── check-capture-errors.sh   # 不截图的错误分类检查
+│   ├── check-capture-errors.sh   # 不截图的错误分类检查
+│   ├── check-appearance.sh       # 独立偏好域的外观检查
+│   ├── benchmark-ocr.sh          # 现有 OCR 合成图片基线
+│   ├── app-lifecycle.swift       # 更新时仅停止管理路径中的旧应用
+│   └── run-app.sh                # 构建、清理旧版本并启动当前应用
 ├── docs/
 │   ├── design.md                 # 已确认需求与首版技术设计
 │   ├── verification.md           # 验证结果和未验证的场景
@@ -40,7 +49,8 @@ TranslatorforOtome/
 │       ├── 2026-10-14-preferences-design.md # 外观偏好设计
 │       ├── 2026-10-14-resizable-dialogue-design.md # 文本框缩放设计
 │       ├── 2026-10-14-compact-window-design.md # 小窗口布局设计
-│       └── 2026-10-15-translation-overlay-design.md # 仅译文窗口与文件恢复设计
+│       ├── 2026-10-15-translation-overlay-design.md # 仅译文窗口与文件恢复设计
+│       └── 2026-10-15-subtitle-update-design.md # 细轮廓、三行窗口及更新流程
 ├── .build/                       # Swift 编译缓存（生成，不提交）
 └── dist/
     └── TranslatorforOtome.app    # 可运行的应用包（生成，不提交）
@@ -55,9 +65,12 @@ TranslatorforOtome/
 | [main.swift](Sources/TranslatorforOtome/main.swift) | 创建 AppKit 置顶窗口；管理文件选择、文件替换、选区、自动识别定时器与旧任务结果；提供 `--check-file` 命令行入口。管理单一译文区、图标操作栏、描边样式和上次文件恢复。调整界面或识别流程时修改。 |
 | [ScreenOCR.swift](Sources/TranslatorforOtome/ScreenOCR.swift) | 管理各显示器上的框选面板；通过 ScreenCaptureKit 截取指定区域并排除自身应用；通过 Vision 识别与排列日文文本。调整选区、截图或 OCR 时修改。 |
 | [Preferences.swift](Sources/TranslatorforOtome/Preferences.swift) | 管理底色、不透明度、译文字号及描边颜色；创建设置窗口，使用 UserDefaults 保存与恢复偏好。调整外观设置时修改。 |
+| [SubtitleTypography.swift](Sources/TranslatorforOtome/SubtitleTypography.swift) | 优先使用本机苹方字体，先画彩色轮廓再画白字，计算当前字号的三行译文初始窗口高度。 |
 | [CSQLite](Sources/CSQLite/module.modulemap) | 系统 SQLite 的桥接声明和头文件，不包含第三方 SQLite 源码。 |
 | [核心检查程序](Tests/TranslationCoreTests/main.swift) | 检查文本归一化、模糊匹配、冲突过滤、JSON 格式、文件替换、SQLite 只读和非法输入；不依赖 XCTest，可在 Command Line Tools 环境运行。 |
 | [build-app.sh](scripts/build-app.sh) | 构建 release 应用，生成 `Info.plist`，复制可执行文件并使用指定证书或本机临时签名。调整应用版本、标识或打包流程时修改。 |
+| [app-lifecycle.swift](scripts/app-lifecycle.swift) | 更新前退出本应用在固定管理路径中的进程，不删除其他路径的应用。 |
+| [run-app.sh](scripts/run-app.sh) | 先执行构建和旧版本替换，再打开固定管理路径中的应用。 |
 | [错误分类检查](scripts/check-capture-errors.sh) | 编译并执行模拟错误检查，区分明确权限拒绝、其他截图错误和 OCR 错误，不捕获用户屏幕。 |
 | [design.md](docs/design.md) | 记录需求边界、模块设计、数据流程及验证方案。 |
 | [verification.md](docs/verification.md) | 记录实际验证环境、通过的检查与尚需实测的功能。 |
@@ -93,8 +106,7 @@ git commit -m "说明这次更新的具体内容"
 
 ```sh
 cd TranslatorforOtome
-./scripts/build-app.sh
-open dist/TranslatorforOtome.app
+./scripts/run-app.sh
 ```
 
 1. 首次使用点击文件夹图标，选择自己的 SQLite 或 JSON；以后启动会尝试恢复上次成功选择的文件。文件或所在目录不存在、文件损坏或无法读取时，回到“请选择预翻译文件”状态。可再次点击替换文件；替换失败时旧文件仍可用。
@@ -104,13 +116,21 @@ open dist/TranslatorforOtome.app
 
 应用窗口置顶，截图排除自身窗口。它不实现投屏；请先用自己的投屏方式显示游戏。
 
+### 更新与旧版本清理（新流程待验证）
+
+通过 `./scripts/run-app.sh` 更新并启动。构建脚本先在临时目录打包、验证签名，再退出 `dist/TranslatorforOtome.app` 的旧进程并替换旧应用包；成功后移除临时旧包，安装失败或中断时尽量恢复旧包。构建或签名失败发生在替换之前，原应用不受影响。
+
+如果新旧签名身份校验条件不同，安装成功后只执行 `tccutil reset ScreenCapture local.TranslatorforOtome`，清理本应用的旧录屏授权；不重置其他应用权限，也不删除用户偏好、预翻译文件或源代码。**这不会自动授予新版录屏权限，你仍需要在系统提示中授权。**
+
+只管理本项目 `dist` 下的正式应用，不扫描卸载 `/Applications` 等其他目录的副本；发现其他路径的同名运行实例会提示。仅替换应用包并不能保证权限沿用，固定签名证书仍是减少更新后反复授权的方案。
+
 ## 译文窗口与图标
 
-窗口仅显示译文；OCR 原文只用于匹配，不显示原文区或分隔线。译文采用白色填充和可自定义颜色的描边，长文本可滚动、选择和复制。拖动窗口边缘可改变译文区大小，字号单独设置。
+窗口仅显示译文；OCR 原文只用于匹配，不显示原文区或分隔线。译文使用本机可用的苹方（中等字重）或中文黑体替代字体，先画细彩色轮廓、再用白色实心字覆盖内部，描边色可自定义；长文本可滚动、选择和复制。拖动窗口边缘可改变译文区大小，字号单独设置。
 
 主窗口从左到右提供六个图标：打开/替换预翻译文件、框选区域、识别一次、开始/停止自动识别、偏好设置、当前状态。每个图标都有悬停说明和辅助功能名称。状态图标可查看文件名、选区和详细错误信息。
 
-窗口最小尺寸为 **260×140 点**；**Command+0** 切到小窗口，**Command+1** 恢复标准窗口。图标操作栏在大小窗口中都保留。
+默认窗口宽度为 **420 点**，高度按当前字号的 **三行译文＋一行图标** 计算；**Command+0** 使用 260 点宽的三行小窗口，**Command+1** 恢复三行默认窗口。窗口最小尺寸仍为 260×140 点，图标操作栏保留，长译文可滚动或手动拉大窗口。
 
 ## 偏好设置
 
@@ -123,7 +143,7 @@ open dist/TranslatorforOtome.app
 | 译文描边颜色 | 点击对应的“选择颜色…” | 蓝色 |
 | 译文字号 | 输入 8–72 的整数并按 Return，或用上下箭头微调 | 22 pt |
 
-文字内里固定白色，仅底色随不透明度变化。描边颜色与字号修改后重新应用于当前译文及后续输出；设置窗口保持不透明。修改实时生效、自动保存，重启恢复；“恢复默认”还原透明底色、白字、蓝色描边和 22 pt 字号。
+文字内里固定白色，仅底色随不透明度变化。细外轮廓不使用空心字体。描边颜色与字号修改后重新应用于当前译文及后续输出；设置窗口保持不透明。修改实时生效、自动保存，重启恢复；“恢复默认”还原透明底色、白字、蓝色描边和 22 pt 字号。
 
 升级时保留旧译文字号和底色，并将新版初始不透明度设为 0；随后会记住你在新版设置的透明度。旧原文字号选项已移除。
 
@@ -174,6 +194,7 @@ SIGNING_IDENTITY="你的代码签名证书名称" ./scripts/build-app.sh
 ```sh
 swift run --disable-sandbox TranslationCoreChecks
 ./scripts/check-capture-errors.sh
+./scripts/check-appearance.sh
 swift run --disable-sandbox TranslatorforOtome --check-file "/绝对路径/预翻译.sqlite" "要查询的原文"
 ```
 

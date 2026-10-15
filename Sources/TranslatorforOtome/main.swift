@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var preferences = AppearancePreferences.load()
     private var preferencesController: PreferencesWindowController?
     private let translation = NSTextView()
+    private let subtitleLayoutManager = SubtitleLayoutManager()
     private let autoButton = NSButton()
     private let statusButton = NSButton()
     private var translationScroll: NSScrollView!
@@ -41,7 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
-        window = NSWindow(contentRect: NSRect(x: 100, y: 150, width: 640, height: 320), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let initialSize = SubtitleTypography.initialContentSize(fontSize: preferences.translationFontSize)
+        window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 150), size: initialSize), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "TranslatorforOtome"
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -62,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ])
         let controls = NSStackView()
         controls.spacing = 8
+        controls.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        controls.setHuggingPriority(.required, for: .vertical)
         controls.addArrangedSubview(iconButton(symbol: "folder", help: "打开或替换预翻译文件", action: #selector(openFile)))
         controls.addArrangedSubview(iconButton(symbol: "viewfinder", help: "框选对白区域", action: #selector(selectRegion)))
         controls.addArrangedSubview(iconButton(symbol: "text.viewfinder", help: "识别一次", action: #selector(scanOnce)))
@@ -72,7 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls.addArrangedSubview(statusButton)
         content.addArrangedSubview(controls)
 
-        translation.frame = NSRect(x: 0, y: 0, width: 600, height: 240)
+        translation.frame = NSRect(x: 0, y: 0, width: initialSize.width - 24, height: SubtitleTypography.threeLineTextHeight(fontSize: preferences.translationFontSize))
+        translation.textContainer?.replaceLayoutManager(subtitleLayoutManager)
         translation.isEditable = false
         translation.isSelectable = true
         translation.isRichText = true
@@ -111,15 +116,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func configureIcon(_ button: NSButton, symbol: String, help: String, action: Selector) {
         button.title = ""
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: help) ?? NSImage(named: NSImage.actionTemplateName)
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)
+        button.image = image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)) ?? NSImage(named: NSImage.actionTemplateName)
         button.imagePosition = .imageOnly
+        button.contentTintColor = .controlAccentColor
         button.bezelStyle = .texturedRounded
+        button.wantsLayer = true
+        button.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor
+        button.layer?.cornerRadius = 5
         button.target = self
         button.action = action
         button.toolTip = help
         button.setAccessibilityLabel(help)
-        if button.constraints.isEmpty {
-            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        if !button.constraints.contains(where: { $0.identifier == "toolbar-icon-width" }) {
+            let width = button.widthAnchor.constraint(equalToConstant: 28)
+            width.identifier = "toolbar-icon-width"
+            width.isActive = true
             button.heightAnchor.constraint(equalToConstant: 26).isActive = true
         }
     }
@@ -131,15 +143,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func setTranslation(_ text: String) {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
+        paragraph.lineSpacing = SubtitleTypography.lineSpacing
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: preferences.translationFontSize, weight: .medium),
+            .font: SubtitleTypography.font(size: preferences.translationFontSize),
             .foregroundColor: NSColor.white,
-            .strokeColor: preferences.outlineColor,
-            // A negative percentage draws both the white fill and the colored outline.
-            .strokeWidth: -4.0,
             .paragraphStyle: paragraph
         ]
+        subtitleLayoutManager.outlineColor = preferences.outlineColor
         translation.typingAttributes = attributes
         translation.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
     }
@@ -151,8 +161,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.runModal()
     }
 
-    @objc private func showCompactWindow() { window.setContentSize(NSSize(width: 260, height: 112)) }
-    @objc private func restoreWindowSize() { window.setContentSize(NSSize(width: 640, height: 320)) }
+    @objc private func showCompactWindow() {
+        window.setContentSize(SubtitleTypography.initialContentSize(fontSize: preferences.translationFontSize, width: 260))
+    }
+    @objc private func restoreWindowSize() {
+        window.setContentSize(SubtitleTypography.initialContentSize(fontSize: preferences.translationFontSize))
+    }
 
     private func buildMenu() {
         let bar = NSMenu()

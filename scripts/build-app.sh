@@ -3,7 +3,21 @@ set -eu
 cd "${0:A:h}/.."
 swift build -c release --product TranslatorforOtome --disable-sandbox
 binary_dir=$(swift build -c release --show-bin-path)
-app="dist/TranslatorforOtome.app"
+mkdir -p dist
+installed="$PWD/dist/TranslatorforOtome.app"
+stage_dir=$(mktemp -d "$PWD/dist/.otome-update.XXXXXX")
+cleanup_update() {
+    local update_status=$?
+    if [[ ! -e "$installed" && -d "$stage_dir/previous.app" ]]; then
+        mv "$stage_dir/previous.app" "$installed" || true
+    fi
+    rm -rf "$stage_dir"
+    return "$update_status"
+}
+trap cleanup_update EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+app="$stage_dir/TranslatorforOtome.app"
 mkdir -p "$app/Contents/MacOS"
 cp "$binary_dir/TranslatorforOtome" "$app/Contents/MacOS/TranslatorforOtome"
 cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -15,20 +29,55 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>TranslatorforOtome</string>
 <key>CFBundleExecutable</key><string>TranslatorforOtome</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.1</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
-# Keep using the same certificate across updates when one is available.
-# No identifier-only requirements: those would weaken application identity checks.
 signing_identity="${SIGNING_IDENTITY:--}"
 codesign --force --sign "$signing_identity" "$app"
 codesign --verify --strict "$app"
-if [[ "$signing_identity" == "-" ]]; then
-    print "提示：当前为临时签名，更新后二进制身份会变化，可能需要重新授予屏幕录制权限。"
-    print "若已有签名证书，可使用 SIGNING_IDENTITY=证书名称 ./scripts/build-app.sh。"
+previous_requirement=""
+if [[ -e "$installed" ]]; then
+    if [[ -L "$installed" || ! -d "$installed" ]]; then
+        print -u2 "安装路径不是普通应用目录，停止替换：$installed"
+        exit 1
+    fi
+    old_identifier=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$installed/Contents/Info.plist")
+    if [[ "$old_identifier" != "local.TranslatorforOtome" ]]; then
+        print -u2 "安装路径中的应用标识不符，停止替换。"
+        exit 1
+    fi
+    previous_requirement=$(codesign -d -r- "$installed" 2>&1 | sed -n 's/^.*designated => //p')
 fi
-print "已生成：${PWD}/$app"
+next_requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^.*designated => //p')
+xcrun swiftc -O -module-cache-path "$PWD/.build/update-modules" scripts/app-lifecycle.swift -o "$stage_dir/app-lifecycle"
+"$stage_dir/app-lifecycle" local.TranslatorforOtome "$installed"
+if [[ -d "$installed" ]]; then
+    mv "$installed" "$stage_dir/previous.app"
+fi
+if ! mv "$app" "$installed"; then
+    if [[ -d "$stage_dir/previous.app" ]]; then mv "$stage_dir/previous.app" "$installed"; fi
+    exit 1
+fi
+if ! codesign --verify --strict "$installed"; then
+    mv "$installed" "$stage_dir/failed.app"
+    if [[ -d "$stage_dir/previous.app" ]]; then mv "$stage_dir/previous.app" "$installed"; fi
+    print -u2 "新版安装校验失败，已恢复旧应用。"
+    exit 1
+fi
+# Reset only after a successful replacement whose signing requirement changed.
+# This revokes this app's stale approval; it cannot grant the new version access.
+if [[ -n "$previous_requirement" && "$previous_requirement" != "$next_requirement" ]]; then
+    if /usr/bin/tccutil reset ScreenCapture local.TranslatorforOtome; then
+        print "已清理本应用旧签名对应的录屏授权；首次识别时请为当前版本重新授权。"
+    else
+        print -u2 "应用已更新，但旧授权清理失败；请在系统设置移除旧项后重新添加当前应用。"
+    fi
+fi
+if [[ "$signing_identity" == "-" ]]; then
+    print "当前为临时签名；代码更新后可能需要重新授予录屏权限。固定证书可减少更新后的重新授权。"
+fi
+print "安装完成，管理路径只保留当前版本：$installed"
