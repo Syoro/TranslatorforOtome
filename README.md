@@ -2,7 +2,7 @@
 
 独立的 macOS 预翻译对白查看器。已有投屏画面 → 框选对白 → Apple Vision 本地日文 OCR → 预翻译文件匹配 → 置顶译文窗。无需在线翻译服务，不捆绑任何游戏文本。新版代码启动时尝试恢复上次成功加载的预翻译文件，仅显示白色实心、细彩色外轮廓的译文。
 
-> 当前交付：0.6.2 已构建并完成打包，等待用户手动测试。根据用户最新要求，Codex 只修改代码和构建，不自动运行单元测试、基准测试或操作 UI 验证。运行时默认记录本地日志，便于根据手动测试反馈定位问题。
+> 当前交付：0.7.0 已构建并完成打包，等待用户手动测试。根据用户最新要求，Codex 只修改代码和构建，不自动运行单元测试、基准测试或操作 UI 验证。运行时默认记录本地日志，便于根据手动测试反馈定位问题。
 
 ## 项目结构
 
@@ -24,6 +24,7 @@ TranslatorforOtome/
 │   └── TranslatorforOtome/
 │       ├── main.swift            # 应用入口、界面、文件切换和自动识别
 │       ├── ScreenOCR.swift       # 框选、截图与日文 OCR
+│       ├── ScreenChangeMonitor.swift # 小图比较、等待稳定、去重与有限出字探测
 │       ├── SubtitleTypography.swift # 字体、细外描边与三行窗口尺寸
 │       ├── DiagnosticLog.swift     # 本地运行日志、错误与耗时、日志轮转
 │       └── Preferences.swift     # 外观设置、偏好窗口与自动保存
@@ -65,6 +66,7 @@ TranslatorforOtome/
 | [TranslationStore.swift](Sources/TranslationCore/TranslationStore.swift) | 只读加载 SQLite 或 JSON，生成内存快照；处理 Unicode、空白、精确匹配、编辑距离与歧义过滤，并执行 OCR 友好键比较、起点受限的模糊前缀对齐和候选歧义判断。新增文件格式或调整匹配规则时修改。 |
 | [main.swift](Sources/TranslatorforOtome/main.swift) | 创建 AppKit 置顶窗口；管理文件选择、文件替换、选区、自动识别定时器与旧任务结果；提供 `--check-file` 命令行入口。管理单一译文区、图标操作栏、描边样式和上次文件恢复。调整界面或识别流程时修改。 |
 | [ScreenOCR.swift](Sources/TranslatorforOtome/ScreenOCR.swift) | 管理各显示器上的框选面板；通过 ScreenCaptureKit 截取指定区域并排除自身应用；通过 Vision 识别与排列日文文本。调整选区、截图或 OCR 时修改。 |
+| [ScreenChangeMonitor.swift](Sources/TranslatorforOtome/ScreenChangeMonitor.swift) | 生成小尺寸灰度采样，比较前后画面与已处理画面；等待稳定、跳过重复 OCR，并为持续出字保留有限探测。 |
 | [Preferences.swift](Sources/TranslatorforOtome/Preferences.swift) | 管理底色、不透明度、译文字号、描边颜色及粗细、图标不透明度、逐字对白开关和比例；创建设置窗口，使用 UserDefaults 保存与恢复偏好。调整外观设置时修改。 |
 | [SubtitleTypography.swift](Sources/TranslatorforOtome/SubtitleTypography.swift) | 优先使用本机苹方字体，先画彩色轮廓再画白字，计算当前字号的三行译文初始窗口高度。 |
 | [DiagnosticLog.swift](Sources/TranslatorforOtome/DiagnosticLog.swift) | 写入按行 JSON 日志，记录会话、阶段耗时和错误域/编号；单文件 2 MiB 轮转并保留 3 个备份，不记录截图及对白正文。 |
@@ -79,7 +81,7 @@ TranslatorforOtome/
 | [CHANGELOG.md](CHANGELOG.md) | 面向使用者的版本更新摘要；每次功能或文档更新时同步维护。 |
 | [.gitignore](.gitignore) | 排除 `.build/`、`dist/`、`.swiftpm/` 和 `.DS_Store`。个人预翻译文件应放在项目之外。 |
 
-运行流程：`main.swift` 接收选区 → `ScreenOCR.swift` 截图与 OCR → `TranslationStore.swift` 查询译文 → `main.swift` 显示结果。`TranslationCore` 不依赖 AppKit、Vision 或 ScreenCaptureKit。
+运行流程：`main.swift` 接收选区 → `ScreenOCR.swift` 截图 → `ScreenChangeMonitor.swift` 判断是否执行 OCR → `ScreenOCR.swift` OCR → `TranslationStore.swift` 查询译文 → `main.swift` 显示结果。`TranslationCore` 不依赖 AppKit、Vision 或 ScreenCaptureKit。
 
 ## Git 与更新记录
 
@@ -128,7 +130,7 @@ cd TranslatorforOtome
 
 ## 译文窗口与图标
 
-窗口仅显示译文；OCR 原文只用于匹配，不显示原文区或分隔线。译文使用本机可用的苹方（中等字重）或中文黑体替代字体，先画细彩色轮廓、再用白色实心字覆盖内部，描边色和外沿粗细可自定义；长文本按译文视口宽度自动逐字折行（包含没有空格的长句），窗口缩放和字号变化后重新排版；超过可见高度时纵向滚动，支持选择和复制。新译文出现时回到开头。拖动窗口边缘可改变译文区大小，字号单独设置。
+窗口仅显示译文；OCR 原文只用于匹配，不显示原文区或分隔线。译文使用本机可用的苹方（中等字重）或中文黑体替代字体，先画细彩色轮廓、再用白色实心字覆盖内部，描边色和外沿粗细可自定义；长文本按译文视口宽度自动逐字折行（包含没有空格的长句），窗口缩放和字号变化后重新排版；超过可见高度时纵向滚动，支持选择和复制。下一条成功译文出现时才替换当前正文并回到开头。画面变化、空白、等待确认、未匹配和识别错误只更新状态图标，不清空或覆盖最后一条成功译文；暂停、重新框选和替换预翻译文件也保留正文，直到下一条结果。拖动窗口边缘可改变译文区大小，字号单独设置。
 
 主窗口从左到右提供六个图标：打开/替换预翻译文件、框选区域、识别一次、开始/停止自动识别、偏好设置、当前状态。图标不显示方形边框或底片，颜色跟随文字描边，默认 100% 不透明；可在偏好设置单独调整 0–100% 不透明度。每个图标都有悬停说明和辅助功能名称。状态图标可查看文件名、选区和详细错误信息。
 
@@ -136,9 +138,11 @@ cd TranslatorforOtome
 
 ## 截图间隔、存储与内存
 
-自动识别每 0.5 秒尝试开始一次。上一轮截图、OCR 或匹配尚未完成时跳过本次触发，不排队积压截图；因此实际识别频率还取决于每轮耗时。模糊候选仍需连续两次支持，调快轮询不改变匹配规则，也不保证总延迟恰好减少固定数值。
+自动识别每 0.5 秒观察一次。上一轮截图、分析、OCR 或匹配尚未完成时跳过触发，不排队积压截图。前后小图足够接近、约 450 ms 没有显著变化时才走稳定识别；与已处理的稳定画面相同则跳过 OCR，但待确认的模糊候选会再识别一次。首次观察先等待下一帧。
 
-截图只作为当前任务中的 CGImage 在内存里传给 Vision，应用没有写出 PNG/JPEG、保存截图历史或将图片写入日志的代码。任务结束后应用释放相应引用；系统图形缓冲和 Vision 可能保留缓存，内存占用不一定立即下降。实际峰值及长期稳定性尚未测量。
+持续出字或动画使画面难以稳定时，每 1 秒最多有限尝试一次 OCR/前缀匹配，保留提前显示能力。短暂停顿中的未匹配先作为等待，画面稳定约 1 秒后才在状态详情报告失败；正文始终保留已有译文。“识别一次”绕过稳定等待，立即识别。稳定只是图像判断，不保证整句已完整，模糊候选仍需两次支持。真实延迟取决于画面、处理耗时和候选确认，尚未测量新流程性能。
+
+截图作为当前任务中的 CGImage 在内存里处理，执行识别时传给 Vision；另长期保留前一帧和上次识别帧的两份灰度采样用于比较，每份最多 192×96 字节（18 KiB），不是全尺寸截图历史。应用没有写出 PNG/JPEG 或将图片/采样内容写入日志的代码。任务结束后应用释放相应引用；系统图形缓冲和 Vision 可能保留缓存，内存占用不一定立即下降。实际峰值及长期稳定性尚未测量。
 
 单张原始图像缓冲可按 bytesPerRow × height 计算；例如 1000×200 像素、每像素 4 字节时约 0.8 MB，此数不包含 OCR 中间数据、系统缓冲及预翻译索引。日志新增 image_buffer_bytes，仅为单张截图原始缓冲估算值，不是应用总内存。0.5 秒轮询提高处理频率，可能增加 CPU 和耗电，不代表截图会持续累积在内存。
 
@@ -186,7 +190,7 @@ JSON：顶层为原文到译文的对象，译文可以是字符串或包含 `us
 
 第一、第二候选相似度差不足 4 个百分点时继续等待；相同友好键和相同译文的重复记录合并，冲突译文分开比较。更长但覆盖率尚不足的共享前缀候选也参与歧义判断，避免误选短句。分数不是正确概率，降低阈值可能显示错误译文，缺少预翻译记录时无法生成新译文。
 
-自动模式下模糊候选需连续两次指向同一原文，允许两次 OCR 文字不同；原文精确和唯一的友好键整句匹配可立即显示。“识别一次”直接展示达到规则的候选。同句继续增长、仍指向同一候选时保留译文；无候选、换句、空画面、换文件/选区/匹配设置会清理相应确认状态。关闭提前显示后，仍可使用整句友好键与模糊匹配。
+自动模式下模糊候选需连续两次指向同一原文，允许两次 OCR 文字不同；原文精确和唯一的友好键整句匹配可立即显示。“识别一次”直接展示达到规则的候选。同句继续增长、仍指向同一候选时保留译文；无候选、空画面、换文件/选区/匹配设置会清理相应确认状态，但不会清空已成功显示的译文。等待新候选确认或发生识别异常时也不覆盖正文。关闭提前显示后，仍可使用整句友好键与模糊匹配。
 
 截图轮询为 0.5 秒，OCR 仍为 Apple Vision，未接入 Manga OCR，也没有宣称 OCR 速度或游戏命中率提高。支持日文横排、单个固定选区；跨显示器选区、竖排、HOOK 或内嵌翻译不在当前范围。新匹配器需根据用户手动使用日志评估延迟和效果。
 
@@ -227,6 +231,8 @@ SIGNING_IDENTITY="你的代码签名证书名称" ./scripts/build-app.sh
 - `automatic_started` / `automatic_stopped`：识别启停和当前轮询间隔。
 - `scan_completed`：截图、OCR、逐字前缀匹配、稳定等待、匹配及单次总耗时（毫秒），图像像素尺寸、字符数和匹配状态/分数；`fuzzy_prefix_match` 表示模糊前缀提前显示，`ocr_key_match` 表示友好键整句命中，`prefix_coverage` 为对齐覆盖率；`waiting_for_candidate` 表示等待同一模糊候选再次得到支持；**不记录识别原文或译文正文**。
 - 匹配诊断字段：`match_reason`、`candidate_count`（搜索分数下限以上的去重候选数）、`searched_candidates`、`best_score`、`runner_up_score`、`best_coverage`、`matching_similarity`、`minimum_coverage`、`candidate_support`。未命中原因区分 `too_short`、`low_similarity`、`low_coverage`、`ambiguous`、`exact_conflict` / `ocr_key_conflict` 和 `no_candidate_above_search_floor`；搜索下限以下的最高分不计算、不宣称已查明具体错字。
+- 画面分析字段：`frame_reason`、`frame_stable`、`frame_quiet_ms`、`frame_mean_difference`、`frame_changed_fraction`、`frame_analysis_ms`；区分 `first_observation`、`waiting_for_frame`、`stable_frame`、`unchanged_frame`、`candidate_confirmation`、`typing_probe` 和 `analysis_unavailable`。没有执行 OCR 的观察帧仍记录 scan_completed，但不计为 OCR 失败。
+- 显示字段：`had_previous_translation`、`translation_replaced`；`rejection_deferred` 表示暂缓未匹配提示，`waiting_for_dialogue` 表示对白仍在显示。仅下一条成功译文可替换已有正文。
 - `scan_failed`：失败阶段、系统权限预检结果、错误域及编号和底层错误链。权限预检仅用于诊断，不直接决定是否允许截图。
 - `translation_updated` / `subtitle_draw`：译文更新的字符数和视图尺寸，以及 TextKit 实际绘制回调中的字形数、字体、描边粗细；不记录正文。绘制回调出现不代表可见效果已验证。
 - `appearance_changed` / `app_terminate`：样式修改与正常退出。未捕获的 Objective-C 异常记录名称和调用栈；这不替代 macOS 自身的完整崩溃报告。

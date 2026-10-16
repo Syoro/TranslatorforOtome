@@ -28,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let statusButton = NSButton()
     private var translationScroll: NSScrollView!
     private var updatingTranslationLayout = false
+    private var hasDisplayedTranslation = false
+    private var frameMonitor = ScreenChangeMonitor()
+    private var pendingRejection: String?
     private let selector = RegionSelector()
     private var store: TranslationStore?
     private var region: CaptureRegion?
@@ -134,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView?.layoutSubtreeIfNeeded()
         synchronizeTranslationWidth()
         applyAppearance()
-        setTranslation("请选择预翻译文件")
+        setPlaceholder("请选择预翻译文件")
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -206,6 +209,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                                          height: .greatestFiniteMagnitude)
         translation.sizeToFit()
         translation.needsDisplay = true
+    }
+
+    /// Recognition state must never overwrite a successfully displayed subtitle.
+    private func setPlaceholder(_ text: String) {
+        guard !hasDisplayedTranslation else { return }
+        setTranslation(text)
     }
 
     private func setTranslation(_ text: String) {
@@ -287,6 +296,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self else { return }
                 if self.preferences.progressiveEnabled != updated.progressiveEnabled || self.preferences.progressiveCoverage != updated.progressiveCoverage || self.preferences.matchingSimilarity != updated.matchingSimilarity {
                     self.generation = UUID()
+                    self.frameMonitor = ScreenChangeMonitor()
+                    self.pendingRejection = nil
                     self.stableText = ""
                     self.resetCandidateSupport()
                     self.lastShown = ""
@@ -372,6 +383,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 switch result {
                 case .success(let loaded):
                     self.generation = UUID()
+                    self.frameMonitor = ScreenChangeMonitor()
+                    self.pendingRejection = nil
                     self.store = loaded
                     DiagnosticLog.shared.record("file_load_completed", fields: [
                         "file_name": url.lastPathComponent, "entries": loaded.entries.count,
@@ -382,7 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.stableText = ""
                     self.resetCandidateSupport()
                     self.lastShown = ""
-                    self.setTranslation("")
+                    self.setPlaceholder("等待对白…")
                     self.setStatus("文件已加载；可框选区域或开始识别。")
                 case .failure(let error):
                     DiagnosticLog.shared.failure("file_load_failed", error: error, fields: [
@@ -392,7 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     if restoring || self.store == nil {
                         self.store = nil
                         self.fileSummary = "尚未加载预翻译文件"
-                        self.setTranslation("请选择预翻译文件")
+                        self.setPlaceholder("请选择预翻译文件")
                         self.setStatus("未能载入预翻译文件，请重新导入：\(error.localizedDescription)")
                     } else {
                         self.setStatus("加载失败：\(error.localizedDescription) 原有文件仍可使用。")
@@ -419,7 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.stableText = ""
             self.resetCandidateSupport()
             self.lastShown = ""
-            self.setTranslation("")
+            self.setPlaceholder("等待对白…")
             self.regionSummary = "选区：\(Int(selected.rect.width)) × \(Int(selected.rect.height)) 点"
             self.setStatus("区域已选择；请避开姓名、菜单与其他对白。")
         }
@@ -431,15 +444,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if timer != nil { stopAutomatic(); return }
         guard store != nil, region != nil else {
             setStatus("请先加载文件并框选区域。")
-            if store == nil { setTranslation("请选择预翻译文件") }
-            else { setTranslation("请先框选对白区域") }
+            if store == nil { setPlaceholder("请选择预翻译文件") }
+            else { setPlaceholder("请先框选对白区域") }
             return
         }
         stableText = ""
+        frameMonitor = ScreenChangeMonitor()
+        pendingRejection = nil
         resetCandidateSupport()
         lastShown = ""
         configureIcon(autoButton, symbol: "pause.fill", help: "停止自动识别", action: #selector(toggleAutomatic))
-        DiagnosticLog.shared.record("automatic_started", fields: ["poll_interval_ms": Int(Self.scanInterval * 1000), "required_candidate_support": 2, "matching_similarity": preferences.matchingSimilarity])
+        DiagnosticLog.shared.record("automatic_started", fields: ["poll_interval_ms": Int(Self.scanInterval * 1000), "required_candidate_support": 2, "matching_similarity": preferences.matchingSimilarity, "frame_stability_enabled": true, "typing_probe_interval_ms": 1000])
         timer = Timer.scheduledTimer(withTimeInterval: Self.scanInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scan(automatic: true) }
         }
@@ -453,6 +468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         timer = nil
         configureIcon(autoButton, symbol: "play.fill", help: "开始自动识别", action: #selector(toggleAutomatic))
         generation = UUID()
+        frameMonitor = ScreenChangeMonitor()
+        pendingRejection = nil
     }
 
     private func resetCandidateSupport() {
@@ -479,8 +496,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard let store, let region else {
             setStatus("请先加载文件并框选区域。")
-            if self.store == nil { setTranslation("请选择预翻译文件") }
-            else { setTranslation("请先框选对白区域") }
+            if self.store == nil { setPlaceholder("请选择预翻译文件") }
+            else { setPlaceholder("请先框选对白区域") }
             return
         }
         busy = true
@@ -491,7 +508,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let progressiveCoverage = preferences.progressiveCoverage
         let matchingSimilarity = preferences.matchingSimilarity
         Task {
-            var metrics: [String: Any] = ["scan_id": scanID, "automatic": automatic]
+            var metrics: [String: Any] = ["scan_id": scanID, "automatic": automatic, "translation_replaced": false]
+            metrics["had_previous_translation"] = hasDisplayedTranslation
             var outcome = "cancelled"
             defer {
                 busy = false
@@ -508,10 +526,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 metrics["image_width"] = image.width
                 metrics["image_height"] = image.height
                 metrics["image_buffer_bytes"] = image.bytesPerRow * image.height
+                let analysisStarted = DispatchTime.now().uptimeNanoseconds
+                let fingerprint = await Task.detached(priority: .userInitiated) { makeFrameFingerprint(image) }.value
+                guard generation == token else { return }
+                metrics["frame_analysis_ms"] = DiagnosticLog.milliseconds(since: analysisStarted)
+                var stableFrame = true
+                var quietMilliseconds = Double.infinity
+                if automatic {
+                    let decision = frameMonitor.observe(fingerprint, at: DispatchTime.now().uptimeNanoseconds,
+                                                        needsConfirmation: candidateSupport == 1)
+                    stableFrame = decision.stable
+                    quietMilliseconds = decision.quietMilliseconds
+                    metrics["frame_reason"] = decision.reason
+                    metrics["frame_stable"] = stableFrame
+                    metrics["frame_quiet_ms"] = decision.quietMilliseconds
+                    metrics["frame_mean_difference"] = decision.meanDifference
+                    metrics["frame_changed_fraction"] = decision.changedFraction
+                    if !decision.recognize {
+                        outcome = decision.reason == "unchanged_frame" ? "unchanged_frame" : "waiting_for_frame"
+                        if decision.reason == "unchanged_frame" {
+                            if let pendingRejection, quietMilliseconds >= 1000 {
+                                outcome = "no_reliable_match"
+                                setStatus(pendingRejection + "；保留当前译文。")
+                                self.pendingRejection = nil
+                            }
+                        } else {
+                            pendingRejection = nil
+                            setStatus("对白画面仍在变化，等待稳定；保留当前译文。")
+                        }
+                        return
+                    }
+                }
+                pendingRejection = nil
                 failureStage = .ocr
                 let ocrStarted = DispatchTime.now().uptimeNanoseconds
                 let text = try await Task.detached(priority: .userInitiated) { try recognizeJapanese(image) }.value
                 guard generation == token else { return }
+                frameMonitor.recordRecognition(fingerprint, stable: stableFrame, at: DispatchTime.now().uptimeNanoseconds)
                 metrics["ocr_ms"] = DiagnosticLog.milliseconds(since: ocrStarted)
                 metrics["recognized_characters"] = text.count
                 let normalized = TranslationStore.normalize(text)
@@ -521,8 +572,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     stableText = ""
                     resetCandidateSupport()
                     lastShown = ""
-                    setTranslation("")
-                    setStatus("选区内未识别到文字。")
+                    setPlaceholder("等待对白…")
+                    setStatus("选区内暂未识别到文字；保留当前译文。")
                     return
                 }
                 if automatic && normalized == lastShown { outcome = "unchanged"; return }
@@ -549,7 +600,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                             candidateSource = match.entry.source
                             candidateSupport = 1
                             pendingTextSince = DispatchTime.now().uptimeNanoseconds
-                            setTranslation("")
                         }
                         metrics["candidate_support"] = candidateSupport
                         if candidateSupport < 2 {
@@ -572,6 +622,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     metrics["comparison"] = match.comparison
                     metrics["prefix_coverage"] = match.coverage
                     metrics["translation_characters"] = match.entry.translation.count
+                    metrics["translation_replaced"] = !hasDisplayedTranslation || translation.string != match.entry.translation
+                    hasDisplayedTranslation = true
                     if translation.string != match.entry.translation { setTranslation(match.entry.translation) }
                     if match.exact { setStatus("精确匹配") }
                     else if match.comparison == "ocr_key" { setStatus("OCR 比较键匹配 · 已兼容外层引号与标点差异") }
@@ -581,17 +633,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 } else {
                     resetCandidateSupport()
                     let explanation = rejectionDescription(evaluation.reason)
-                    if automatic && normalized != stableText {
-                        outcome = "waiting_for_stability"
-                        stableText = normalized
-                        lastShown = ""
-                        setTranslation("")
-                        setStatus(explanation)
+                    stableText = normalized
+                    lastShown = automatic && !stableFrame ? "" : normalized
+                    setPlaceholder("等待可匹配的对白…")
+                    if automatic && (!stableFrame || quietMilliseconds < 1000) {
+                        if stableFrame { pendingRejection = explanation }
+                        metrics["rejection_deferred"] = true
+                        outcome = "waiting_for_dialogue"
+                        setStatus("对白仍在显示，等待后续文字；保留当前译文。")
                     } else {
                         outcome = "no_reliable_match"
-                        lastShown = normalized
-                        setTranslation("未找到可靠译文")
-                        setStatus(explanation)
+                        setStatus(explanation + "；保留当前译文。")
                     }
                 }
             } catch {
@@ -604,7 +656,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     "preflight_allowed": CGPreflightScreenCaptureAccess()
                 ])
                 stopAutomatic()
-                setTranslation("识别失败，请点击状态图标查看详情")
+                setPlaceholder("识别已停止，请点击状态图标查看详情")
                 setStatus(recognitionFailureMessage(error, stage: failureStage))
             }
         }
