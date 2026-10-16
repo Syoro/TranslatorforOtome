@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var fileSummary = "尚未加载预翻译文件"
     private var regionSummary = "尚未框选对白区域"
     private var statusText = "选择预翻译文件，再框选已有投屏画面中的对白。"
+    private static let scanInterval: TimeInterval = 0.5
     private static let lastFileKey = "lastTranslationFilePath"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -398,8 +399,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         resetCandidateSupport()
         lastShown = ""
         configureIcon(autoButton, symbol: "pause.fill", help: "停止自动识别", action: #selector(toggleAutomatic))
-        DiagnosticLog.shared.record("automatic_started", fields: ["poll_interval_ms": 800, "required_candidate_support": 2, "matching_similarity": preferences.matchingSimilarity])
-        timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+        DiagnosticLog.shared.record("automatic_started", fields: ["poll_interval_ms": Int(Self.scanInterval * 1000), "required_candidate_support": 2, "matching_similarity": preferences.matchingSimilarity])
+        timer = Timer.scheduledTimer(withTimeInterval: Self.scanInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scan(automatic: true) }
         }
         scan(automatic: true)
@@ -466,6 +467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 metrics["capture_ms"] = DiagnosticLog.milliseconds(since: captureStarted)
                 metrics["image_width"] = image.width
                 metrics["image_height"] = image.height
+                metrics["image_buffer_bytes"] = image.bytesPerRow * image.height
                 failureStage = .ocr
                 let ocrStarted = DispatchTime.now().uptimeNanoseconds
                 let text = try await Task.detached(priority: .userInitiated) { try recognizeJapanese(image) }.value
