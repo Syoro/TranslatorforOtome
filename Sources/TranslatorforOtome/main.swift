@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var generation = UUID()
     private var fileLoadGeneration = UUID()
     private var stableText = ""
+    private var candidateSource = ""
+    private var candidateSupport = 0
     private var lastShown = ""
     private var pendingTextSince: UInt64?
     private var fileSummary = "尚未加载预翻译文件"
@@ -127,7 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "font_size": preferences.translationFontSize, "background_opacity": preferences.backgroundOpacity,
             "outline_width": preferences.outlineWidth,
             "icon_opacity": preferences.iconOpacity, "toolbar_buttons": toolbarButtons.count,
-            "progressive_enabled": preferences.progressiveEnabled, "progressive_coverage": preferences.progressiveCoverage
+            "progressive_enabled": preferences.progressiveEnabled, "progressive_coverage": preferences.progressiveCoverage, "matching_similarity": preferences.matchingSimilarity
         ])
         restoreLastFile()
     }
@@ -242,9 +244,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if preferencesController == nil {
             preferencesController = PreferencesWindowController(preferences: preferences) { [weak self] updated in
                 guard let self else { return }
-                if self.preferences.progressiveEnabled != updated.progressiveEnabled || self.preferences.progressiveCoverage != updated.progressiveCoverage {
+                if self.preferences.progressiveEnabled != updated.progressiveEnabled || self.preferences.progressiveCoverage != updated.progressiveCoverage || self.preferences.matchingSimilarity != updated.matchingSimilarity {
                     self.generation = UUID()
                     self.stableText = ""
+                    self.resetCandidateSupport()
                     self.lastShown = ""
                     self.pendingTextSince = nil
                 }
@@ -257,7 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     "outline_width": updated.outlineWidth,
                     "icon_opacity": updated.iconOpacity,
                     "progressive_enabled": updated.progressiveEnabled,
-                    "progressive_coverage": updated.progressiveCoverage
+                    "progressive_coverage": updated.progressiveCoverage,
+                    "matching_similarity": updated.matchingSimilarity
                 ])
             }
         }
@@ -335,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.fileSummary = "\(url.lastPathComponent) · \(loaded.entries.count) 条"
                     UserDefaults.standard.set(url.path, forKey: Self.lastFileKey)
                     self.stableText = ""
+                    self.resetCandidateSupport()
                     self.lastShown = ""
                     self.setTranslation("")
                     self.setStatus("文件已加载；可框选区域或开始识别。")
@@ -371,6 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ])
             self.region = selected
             self.stableText = ""
+            self.resetCandidateSupport()
             self.lastShown = ""
             self.setTranslation("")
             self.regionSummary = "选区：\(Int(selected.rect.width)) × \(Int(selected.rect.height)) 点"
@@ -389,9 +395,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         stableText = ""
+        resetCandidateSupport()
         lastShown = ""
         configureIcon(autoButton, symbol: "pause.fill", help: "停止自动识别", action: #selector(toggleAutomatic))
-        DiagnosticLog.shared.record("automatic_started", fields: ["poll_interval_ms": 800, "required_identical_results": 2])
+        DiagnosticLog.shared.record("automatic_started", fields: ["poll_interval_ms": 800, "required_candidate_support": 2, "matching_similarity": preferences.matchingSimilarity])
         timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scan(automatic: true) }
         }
@@ -400,11 +407,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func stopAutomatic() {
         if timer != nil { DiagnosticLog.shared.record("automatic_stopped") }
-        pendingTextSince = nil
+        resetCandidateSupport()
         timer?.invalidate()
         timer = nil
         configureIcon(autoButton, symbol: "play.fill", help: "开始自动识别", action: #selector(toggleAutomatic))
         generation = UUID()
+    }
+
+    private func resetCandidateSupport() {
+        candidateSource = ""
+        candidateSupport = 0
+        pendingTextSince = nil
+    }
+
+    private func rejectionDescription(_ reason: String) -> String {
+        switch reason {
+        case "too_short": return "有效文字不足 8 字，等待更多文字"
+        case "low_similarity": return "最佳候选未达到匹配相似度"
+        case "low_coverage": return "已出现内容尚未达到提前显示比例"
+        case "ambiguous": return "多个候选分数接近，等待更多文字"
+        case "exact_conflict", "ocr_key_conflict": return "相同原文或比较键对应多个译文"
+        default: return "没有达到搜索下限的候选；可能有错漏、选区混入其他文字或文件缺少记录"
+        }
     }
 
     private func scan(automatic: Bool) {
@@ -424,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let scanID = UUID().uuidString
         let progressiveEnabled = preferences.progressiveEnabled
         let progressiveCoverage = preferences.progressiveCoverage
+        let matchingSimilarity = preferences.matchingSimilarity
         Task {
             var metrics: [String: Any] = ["scan_id": scanID, "automatic": automatic]
             var outcome = "cancelled"
@@ -452,59 +477,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     outcome = "no_text"
                     pendingTextSince = nil
                     stableText = ""
+                    resetCandidateSupport()
                     lastShown = ""
                     setTranslation("")
                     setStatus("选区内未识别到文字。")
                     return
                 }
                 if automatic && normalized == lastShown { outcome = "unchanged"; return }
-                if progressiveEnabled {
-                    let started = DispatchTime.now().uptimeNanoseconds
-                    let early = await Task.detached(priority: .userInitiated) {
-                        store.matchProgressive(text, minimumCoverage: progressiveCoverage)
-                    }.value
-                    guard generation == token else { return }
-                    metrics["progressive_match_ms"] = DiagnosticLog.milliseconds(since: started)
-                    if let early {
-                        outcome = early.partial ? "prefix_match" : "exact_match"
-                        metrics["match_score"] = early.score
-                        metrics["translation_characters"] = early.entry.translation.count
-                        if early.partial { metrics["prefix_coverage"] = early.score }
-                        stableText = normalized
-                        lastShown = normalized
-                        pendingTextSince = nil
-                        // Keep an early translation while this same sentence grows.
-                        if translation.string != early.entry.translation { setTranslation(early.entry.translation) }
-                        setStatus(early.partial ? "逐字匹配 · 已出现 \(Int(early.score * 100))% · 提前显示完整译文" : "精确匹配")
-                        return
-                    }
-                }
-                if automatic && normalized != stableText {
-                    outcome = "waiting_for_stability"
-                    pendingTextSince = DispatchTime.now().uptimeNanoseconds
-                    stableText = normalized
-                    lastShown = ""
-                    setTranslation("")
-                    setStatus("等待文字稳定…")
-                    return
-                }
-                if let pendingTextSince { metrics["stability_wait_ms"] = DiagnosticLog.milliseconds(since: pendingTextSince) }
                 let matchStarted = DispatchTime.now().uptimeNanoseconds
-                let match = await Task.detached(priority: .userInitiated) { store.match(text) }.value
+                let evaluation = await Task.detached(priority: .userInitiated) {
+                    store.evaluate(text, allowPrefix: progressiveEnabled, minimumCoverage: progressiveCoverage,
+                                   threshold: matchingSimilarity)
+                }.value
                 guard generation == token else { return }
                 metrics["match_ms"] = DiagnosticLog.milliseconds(since: matchStarted)
-                pendingTextSince = nil
-                lastShown = normalized
-                if let match {
-                    outcome = match.exact ? "exact_match" : "fuzzy_match"
+                metrics["match_reason"] = evaluation.reason
+                metrics["candidate_count"] = evaluation.candidateCount
+                metrics["searched_candidates"] = evaluation.searchedCandidates
+                metrics["best_score"] = evaluation.bestScore
+                metrics["runner_up_score"] = evaluation.runnerUpScore
+                metrics["best_coverage"] = evaluation.bestCoverage
+                metrics["matching_similarity"] = matchingSimilarity
+                metrics["minimum_coverage"] = progressiveCoverage
+                if let match = evaluation.match {
+                    let direct = match.comparison == "exact" || match.comparison == "ocr_key"
+                    if automatic && !direct {
+                        if candidateSource == match.entry.source { candidateSupport = min(2, candidateSupport + 1) }
+                        else {
+                            candidateSource = match.entry.source
+                            candidateSupport = 1
+                            pendingTextSince = DispatchTime.now().uptimeNanoseconds
+                            setTranslation("")
+                        }
+                        metrics["candidate_support"] = candidateSupport
+                        if candidateSupport < 2 {
+                            outcome = "waiting_for_candidate"
+                            stableText = normalized
+                            lastShown = ""
+                            setStatus("已找到候选，等待下一次识别确认…")
+                            return
+                        }
+                    } else {
+                        candidateSource = match.entry.source
+                        candidateSupport = 2
+                    }
+                    if let pendingTextSince { metrics["stability_wait_ms"] = DiagnosticLog.milliseconds(since: pendingTextSince) }
+                    pendingTextSince = nil
+                    stableText = normalized
+                    lastShown = normalized
+                    outcome = match.comparison == "exact" ? "exact_match" : match.comparison == "ocr_key" ? "ocr_key_match" : match.partial ? "fuzzy_prefix_match" : "fuzzy_match"
                     metrics["match_score"] = match.score
+                    metrics["comparison"] = match.comparison
+                    metrics["prefix_coverage"] = match.coverage
                     metrics["translation_characters"] = match.entry.translation.count
-                    setTranslation(match.entry.translation)
-                    setStatus(match.exact ? "精确匹配" : "模糊匹配 · \(Int(match.score * 100))% · 请核对游戏原文")
+                    if translation.string != match.entry.translation { setTranslation(match.entry.translation) }
+                    if match.exact { setStatus("精确匹配") }
+                    else if match.comparison == "ocr_key" { setStatus("OCR 比较键匹配 · 已兼容外层引号与标点差异") }
+                    else if match.partial {
+                        setStatus("模糊前缀 · 相似度 \(Int((match.score * 100).rounded()))% · 已出现 \(Int((match.coverage * 100).rounded()))% · 请核对游戏原文")
+                    } else { setStatus("模糊匹配 · \(Int((match.score * 100).rounded()))% · 请核对游戏原文") }
                 } else {
-                    outcome = "no_reliable_match"
-                    setTranslation("未找到可靠译文")
-                    setStatus("可能缺少记录、OCR 有误或候选过于接近；可重新框选。")
+                    resetCandidateSupport()
+                    let explanation = rejectionDescription(evaluation.reason)
+                    if automatic && normalized != stableText {
+                        outcome = "waiting_for_stability"
+                        stableText = normalized
+                        lastShown = ""
+                        setTranslation("")
+                        setStatus(explanation)
+                    } else {
+                        outcome = "no_reliable_match"
+                        lastShown = normalized
+                        setTranslation("未找到可靠译文")
+                        setStatus(explanation)
+                    }
                 }
             } catch {
                 guard generation == token else { return }

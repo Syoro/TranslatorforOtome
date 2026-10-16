@@ -15,13 +15,28 @@ public struct TranslationMatch {
     public let score: Double
     public let exact: Bool
     public let partial: Bool
+    public let coverage: Double
+    public let comparison: String
 
-    public init(entry: TranslationEntry, score: Double, exact: Bool, partial: Bool = false) {
+    public init(entry: TranslationEntry, score: Double, exact: Bool, partial: Bool = false, coverage: Double = 1, comparison: String? = nil) {
         self.entry = entry
         self.score = score
         self.exact = exact
         self.partial = partial
+        self.coverage = coverage
+        self.comparison = comparison ?? (exact ? "exact" : "fuzzy")
     }
+}
+
+/// Diagnostics contain scores and counts only, never dialogue or file content.
+public struct MatchEvaluation {
+    public let match: TranslationMatch?
+    public let reason: String
+    public let candidateCount: Int
+    public let searchedCandidates: Int
+    public let bestScore: Double?
+    public let runnerUpScore: Double?
+    public let bestCoverage: Double?
 }
 
 public enum StoreError: LocalizedError {
@@ -34,27 +49,38 @@ public enum StoreError: LocalizedError {
 /// Owns an in-memory snapshot. Opening a replacement never writes to the source file.
 public final class TranslationStore {
     public let entries: [TranslationEntry]
-    private let normalized: [[Character]]
     private let exactIndex: [String: [Int]]
-    private let lengths: [Int: [Int]]
-    private let prefixIndex: [String: [Int]]
+    private let friendlyIndex: [String: [Int]]
+    private let friendly: [[UInt32]]
+    private let representatives: [Int]
+
+    private struct Identity: Hashable {
+        let source: String
+        let translation: String
+    }
 
     public init(entries: [TranslationEntry]) throws {
         let usable = entries.filter { !Self.normalize($0.source).isEmpty && !$0.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !usable.isEmpty else { throw StoreError.invalid("文件中没有可用的原文与译文。") }
         self.entries = usable
-        normalized = usable.map { Array(Self.normalize($0.source)) }
+        var exact: [String: [Int]] = [:]
         var index: [String: [Int]] = [:]
-        var buckets: [Int: [Int]] = [:]
-        var prefixes: [String: [Int]] = [:]
-        for (i, text) in normalized.enumerated() {
-            index[String(text), default: []].append(i)
-            buckets[text.count, default: []].append(i)
-            if text.count >= 8 { prefixes[String(text.prefix(8)), default: []].append(i) }
+        var keys: [[UInt32]] = []
+        var unique: [Int] = []
+        var identities = Set<Identity>()
+        for (i, entry) in usable.enumerated() {
+            exact[Self.normalize(entry.source), default: []].append(i)
+            let key = Self.ocrComparisonKey(entry.source)
+            keys.append(key.unicodeScalars.map(\.value))
+            if !key.isEmpty {
+                index[key, default: []].append(i)
+                if identities.insert(Identity(source: key, translation: entry.translation)).inserted { unique.append(i) }
+            }
         }
-        exactIndex = index
-        lengths = buckets
-        prefixIndex = prefixes
+        exactIndex = exact
+        friendlyIndex = index
+        friendly = keys
+        representatives = unique
     }
 
     public static func load(url: URL) throws -> TranslationStore {
@@ -113,79 +139,140 @@ public final class TranslationStore {
         return String(compatible.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
     }
 
-    public func match(_ text: String, threshold: Double = 0.90, ambiguityMargin: Double = 0.04) -> TranslationMatch? {
-        let key = Self.normalize(text)
-        if let indices = exactIndex[key] {
-            // Duplicate originals with conflicting translations cannot be resolved from OCR alone.
-            guard Set(indices.map { entries[$0].translation }).count == 1 else { return nil }
-            return TranslationMatch(entry: entries[indices[0]], score: 1, exact: true)
-        }
-        let query = Array(key)
-        // Short names and fragments must match exactly; fuzzy matching is for complete dialogue.
-        guard query.count >= 8 else { return nil }
-        let cutoff = min(1, max(0.80, threshold))
-        let searchCutoff = max(0.75, cutoff - max(0, ambiguityMargin))
-        let low = Int(ceil(Double(query.count) * searchCutoff))
-        let high = Int(floor(Double(query.count) / searchCutoff))
-        var candidates: [(Int, Double)] = []
-        for length in low...max(low, high) {
-            for i in lengths[length] ?? [] {
-                let maxLength = max(query.count, length)
-                let limit = Int(floor((1 - searchCutoff) * Double(maxLength) + 1e-9))
-                let distance = Self.distance(query, normalized[i], limit: limit)
-                if distance <= limit { candidates.append((i, 1 - Double(distance) / Double(maxLength))) }
+    /// A second comparison key, leaving the original and strict exact key intact.
+    /// Do not erase internal quotation marks, kana distinctions or dakuten.
+    public static func ocrComparisonKey(_ text: String) -> String {
+        let input = Array(normalize(text))
+        var output: [Character] = []
+        var i = 0
+        while i < input.count {
+            let character = input[i]
+            if character == "." || character == "・" || character == "⋯" || character == "…" {
+                var end = i + 1
+                while end < input.count && input[end] == character { end += 1 }
+                if end - i >= 2 || character == "⋯" || character == "…" { output.append("…") }
+                else { output.append(character) }
+                i = end
+            } else {
+                output.append(character)
+                i += 1
             }
         }
-        candidates.sort { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }
-        guard let best = candidates.first, best.1 >= cutoff else { return nil }
-        if let next = candidates.dropFirst().first(where: {
-            Self.normalize(entries[$0.0].source) != Self.normalize(entries[best.0].source) || entries[$0.0].translation != entries[best.0].translation
-        }), best.1 - next.1 < ambiguityMargin { return nil }
-        return TranslationMatch(entry: entries[best.0], score: best.1, exact: false)
+        let outerQuotes: Set<Character> = ["「", "」", "『", "』", "“", "”", "‘", "’", "\"", "'"]
+        var start = 0, end = output.count
+        while start < end && outerQuotes.contains(output[start]) { start += 1 }
+        while end > start && outerQuotes.contains(output[end - 1]) { end -= 1 }
+        return String(output[start..<end])
     }
 
-    /// For typewriter dialogue: only a unique, exact normalized prefix is safe
-    /// to expand. Coverage is how much of the stored sentence is already visible,
-    /// not a fuzzy similarity score. Shorter candidates do not win over longer
-    /// alternatives that share the same prefix, even below the coverage cutoff.
-    public func matchProgressive(_ text: String, minimumCoverage: Double = 0.70) -> TranslationMatch? {
-        let key = Self.normalize(text)
-        if let indices = exactIndex[key] {
-            guard Set(indices.map { entries[$0].translation }).count == 1 else { return nil }
-            return TranslationMatch(entry: entries[indices[0]], score: 1, exact: true)
-        }
-        let query = Array(key)
-        guard query.count >= 8 else { return nil }
-        var candidate: Int?
-        for index in prefixIndex[String(query.prefix(8))] ?? [] {
-            let source = normalized[index]
-            guard source.count > query.count, source.starts(with: query) else { continue }
-            if let previous = candidate {
-                guard normalized[previous] == source,
-                      entries[previous].translation == entries[index].translation else { return nil }
-            } else { candidate = index }
-        }
-        guard let index = candidate else { return nil }
-        let coverage = Double(query.count) / Double(normalized[index].count)
-        let cutoff = minimumCoverage.isFinite ? min(0.95, max(0.50, minimumCoverage)) : 0.70
-        guard coverage >= cutoff else { return nil }
-        return TranslationMatch(entry: entries[index], score: coverage, exact: false, partial: true)
+    public func match(_ text: String, threshold: Double = 0.85, ambiguityMargin: Double = 0.04) -> TranslationMatch? {
+        evaluate(text, allowPrefix: false, threshold: threshold, ambiguityMargin: ambiguityMargin).match
     }
 
-    private static func distance(_ a: [Character], _ b: [Character], limit: Int) -> Int {
-        guard abs(a.count - b.count) <= limit else { return limit + 1 }
-        var previous = Array(0...b.count)
-        for i in 1...a.count {
-            var current = Array(repeating: limit + 1, count: b.count + 1)
-            current[0] = i
-            let low = max(1, i - limit), high = min(b.count, i + limit)
-            if low > high { return limit + 1 }
+    public func matchProgressive(_ text: String, minimumCoverage: Double = 0.70, threshold: Double = 0.85) -> TranslationMatch? {
+        evaluate(text, allowPrefix: true, minimumCoverage: minimumCoverage, threshold: threshold).match
+    }
+
+    /// Start-anchored edit alignment. The unobserved source suffix is free;
+    /// substitutions, missing and extra OCR characters inside the prefix cost 1.
+    public func evaluate(_ text: String, allowPrefix: Bool, minimumCoverage: Double = 0.70,
+                         threshold: Double = 0.85, ambiguityMargin: Double = 0.04) -> MatchEvaluation {
+        func direct(_ indices: [Int], comparison: String) -> MatchEvaluation {
+            guard Set(indices.map { entries[$0].translation }).count == 1 else {
+                return MatchEvaluation(match: nil, reason: comparison + "_conflict", candidateCount: indices.count,
+                                       searchedCandidates: indices.count, bestScore: 1, runnerUpScore: 1, bestCoverage: 1)
+            }
+            let result = TranslationMatch(entry: entries[indices[0]], score: 1, exact: comparison == "exact", comparison: comparison)
+            return MatchEvaluation(match: result, reason: "matched", candidateCount: 1,
+                                   searchedCandidates: indices.count, bestScore: 1, runnerUpScore: nil, bestCoverage: 1)
+        }
+        if let indices = exactIndex[Self.normalize(text)] { return direct(indices, comparison: "exact") }
+        let key = Self.ocrComparisonKey(text)
+        if let indices = friendlyIndex[key] { return direct(indices, comparison: "ocr_key") }
+        let query = key.unicodeScalars.map(\.value)
+        let effectiveCount = key.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+        guard effectiveCount >= 8 else {
+            return MatchEvaluation(match: nil, reason: "too_short", candidateCount: 0, searchedCandidates: 0,
+                                   bestScore: nil, runnerUpScore: nil, bestCoverage: nil)
+        }
+        let cutoff = threshold.isFinite ? min(1, max(0.70, threshold)) : 0.85
+        let margin = ambiguityMargin.isFinite ? min(0.20, max(0, ambiguityMargin)) : 0.04
+        let coverageCutoff = minimumCoverage.isFinite ? min(0.95, max(0.50, minimumCoverage)) : 0.70
+        let floor = max(0.60, cutoff - margin)
+        let minLength = max(1, Int(ceil(Double(query.count) * floor)))
+        let maxLength = Int(Foundation.floor(Double(query.count) / floor))
+        struct Candidate {
+            let index: Int
+            let score: Double
+            let consumed: Int
+            let coverage: Double
+        }
+        var candidates: [Candidate] = []
+        var searched = 0
+        for index in representatives {
+            let source = friendly[index]
+            guard source.count >= minLength else { continue }
+            if !allowPrefix && source.count > maxLength { continue }
+            searched += 1
+            let end = allowPrefix ? min(source.count, maxLength) : source.count
+            let limit = Int(Foundation.floor((1 - floor) * Double(max(query.count, end)) + 1e-9))
+            guard let row = Self.editRow(query, source, end: end, limit: limit) else { continue }
+            let first = allowPrefix ? minLength : end
+            var bestScore = -Double.infinity, consumed = end
+            for length in first...end {
+                let score = 1 - Double(row[length]) / Double(max(query.count, length))
+                if score > bestScore + 1e-12 || (abs(score - bestScore) <= 1e-12 && length > consumed) {
+                    bestScore = score
+                    consumed = length
+                }
+            }
+            if bestScore + 1e-12 >= floor {
+                candidates.append(Candidate(index: index, score: bestScore, consumed: consumed,
+                                            coverage: Double(consumed) / Double(source.count)))
+            }
+        }
+        candidates.sort { $0.score == $1.score ? $0.index < $1.index : $0.score > $1.score }
+        let best = candidates.first
+        let runner = candidates.dropFirst().first
+        var reason = "no_candidate_above_search_floor"
+        var result: TranslationMatch?
+        if let best {
+            if best.score + 1e-12 < cutoff { reason = "low_similarity" }
+            else if let runner, best.score - runner.score < max(margin, 1e-9) { reason = "ambiguous" }
+            else if allowPrefix && best.coverage + 1e-12 < coverageCutoff { reason = "low_coverage" }
+            else {
+                let partial = best.consumed < friendly[best.index].count
+                result = TranslationMatch(entry: entries[best.index], score: best.score, exact: false,
+                                          partial: partial, coverage: best.coverage,
+                                          comparison: partial ? "fuzzy_prefix" : "fuzzy")
+                reason = "matched"
+            }
+        }
+        // Longer shared-prefix candidates participate even below the coverage
+        // cutoff. Filtering them before ranking would incorrectly favor short lines.
+        return MatchEvaluation(match: result, reason: reason, candidateCount: candidates.count,
+                               searchedCandidates: searched, bestScore: best?.score,
+                               runnerUpScore: runner?.score, bestCoverage: best?.coverage)
+    }
+
+    private static func editRow(_ query: [UInt32], _ source: [UInt32], end: Int, limit: Int) -> [Int]? {
+        let unreachable = limit + 1
+        var previous = (0...end).map { min($0, unreachable) }
+        var current = Array(repeating: unreachable, count: end + 1)
+        for i in 1...query.count {
+            for j in 0...end { current[j] = unreachable }
+            current[0] = min(i, unreachable)
+            let low = max(1, i - limit), high = min(end, i + limit)
+            if low > high { return nil }
+            var rowMinimum = current[0]
             for j in low...high {
-                current[j] = min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+                current[j] = min(unreachable, min(current[j - 1] + 1, previous[j] + 1,
+                                previous[j - 1] + (query[i - 1] == source[j - 1] ? 0 : 1)))
+                rowMinimum = min(rowMinimum, current[j])
             }
-            if current.min()! > limit { return limit + 1 }
-            previous = current
+            if rowMinimum > limit { return nil }
+            swap(&previous, &current)
         }
-        return previous[b.count]
+        return previous
     }
 }

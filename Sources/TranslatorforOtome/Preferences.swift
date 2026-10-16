@@ -8,12 +8,13 @@ struct AppearancePreferences: Codable {
     var iconOpacity: Double = 1
     var progressiveEnabled: Bool = true
     var progressiveCoverage: Double = 0.70
+    var matchingSimilarity: Double = 0.85
     var translationFontSize: Double = 22
     private static let storageKey = "appearancePreferences.v2"
 
     private enum CodingKeys: String, CodingKey {
         case backgroundRGB, backgroundOpacity, outlineRGB, outlineWidth, translationFontSize
-        case iconOpacity, progressiveEnabled, progressiveCoverage
+        case iconOpacity, progressiveEnabled, progressiveCoverage, matchingSimilarity
     }
 
     init() {}
@@ -27,6 +28,7 @@ struct AppearancePreferences: Codable {
         iconOpacity = try values.decodeIfPresent(Double.self, forKey: .iconOpacity) ?? 1
         progressiveEnabled = try values.decodeIfPresent(Bool.self, forKey: .progressiveEnabled) ?? true
         progressiveCoverage = try values.decodeIfPresent(Double.self, forKey: .progressiveCoverage) ?? 0.70
+        matchingSimilarity = try values.decodeIfPresent(Double.self, forKey: .matchingSimilarity) ?? 0.85
         translationFontSize = try values.decodeIfPresent(Double.self, forKey: .translationFontSize) ?? 22
     }
 
@@ -52,6 +54,7 @@ struct AppearancePreferences: Codable {
         value.backgroundOpacity = clamp(value.backgroundOpacity, to: 0...1, fallback: 0)
         value.iconOpacity = clamp(value.iconOpacity, to: 0...1, fallback: 1)
         value.progressiveCoverage = clamp(value.progressiveCoverage, to: 0.50...0.95, fallback: 0.70)
+        value.matchingSimilarity = clamp(value.matchingSimilarity, to: 0.70...1, fallback: 0.85)
         value.outlineWidth = clamp(value.outlineWidth, to: 0...4, fallback: 0.7)
         value.translationFontSize = clamp(value.translationFontSize, to: 8...72, fallback: 22)
         if let rgb = value.backgroundRGB {
@@ -87,13 +90,15 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
     private let progressiveToggle = NSButton(checkboxWithTitle: "逐字对白提前显示", target: nil, action: nil)
     private let coverageSlider = NSSlider(value: 70, minValue: 50, maxValue: 95, target: nil, action: nil)
     private let coverageLabel = NSTextField(labelWithString: "70%")
+    private let similaritySlider = NSSlider(value: 85, minValue: 70, maxValue: 100, target: nil, action: nil)
+    private let similarityLabel = NSTextField(labelWithString: "85%")
     private let translationField = NSTextField()
     private let translationStepper = NSStepper()
 
     init(preferences: AppearancePreferences, onChange: @escaping (AppearancePreferences) -> Void) {
         self.preferences = preferences
         self.onChange = onChange
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 610), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         panel.title = "偏好设置"
         panel.level = .floating
         panel.isReleasedWhenClosed = false
@@ -174,7 +179,9 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         stack.addArrangedSubview(progressiveToggle)
         configurePercentSlider(coverageSlider, label: coverageLabel, name: "提前显示比例", action: #selector(coverageChanged))
         stack.addArrangedSubview(row("提前显示比例", controls: [coverageSlider, coverageLabel]))
-        let explanation = NSTextField(wrappingLabelWithString: "逐字对白需至少 8 字、开头一致且候选唯一；比例按整句已出现字数计算。图标颜色跟随描边；隐藏后可用 ⌘, 打开设置。")
+        configurePercentSlider(similaritySlider, label: similarityLabel, name: "匹配相似度", action: #selector(similarityChanged))
+        stack.addArrangedSubview(row("匹配相似度", controls: [similaritySlider, similarityLabel]))
+        let explanation = NSTextField(wrappingLabelWithString: "相似度越低越容忍错漏，也更容易误配；提前比例控制整句出现多少。模糊匹配至少 8 个有效字符，候选接近时等待。图标隐藏后可用 ⌘, 打开设置。")
         explanation.widthAnchor.constraint(equalToConstant: 472).isActive = true
         stack.addArrangedSubview(explanation)
         stack.addArrangedSubview(NSTextField(labelWithString: "白色字心。描边 0 pt 为关闭；底色不透明度 0% 为全透明。"))
@@ -222,6 +229,8 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         coverageSlider.doubleValue = preferences.progressiveCoverage * 100
         coverageLabel.stringValue = "\(Int(coverageSlider.doubleValue.rounded()))%"
         coverageSlider.isEnabled = preferences.progressiveEnabled
+        similaritySlider.doubleValue = preferences.matchingSimilarity * 100
+        similarityLabel.stringValue = "\(Int((preferences.matchingSimilarity * 100).rounded()))%"
     }
 
     private func publish() {
@@ -272,6 +281,12 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
     @objc private func coverageChanged() {
         preferences.progressiveCoverage = coverageSlider.doubleValue.rounded() / 100
         coverageLabel.stringValue = "\(Int((preferences.progressiveCoverage * 100).rounded()))%"
+        publish()
+    }
+
+    @objc private func similarityChanged() {
+        preferences.matchingSimilarity = similaritySlider.doubleValue.rounded() / 100
+        similarityLabel.stringValue = "\(Int((preferences.matchingSimilarity * 100).rounded()))%"
         publish()
     }
 
