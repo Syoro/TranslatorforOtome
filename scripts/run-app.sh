@@ -2,4 +2,4 @@
 set -eu
 cd "${0:A:h}/.."
 ./scripts/build-app.sh
-open "$PWD/dist/TranslatorforOtome.app"
+open "$PWD/dist/预制菜装盘大师.app"

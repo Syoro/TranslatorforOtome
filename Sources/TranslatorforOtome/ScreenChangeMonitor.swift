@@ -93,6 +93,12 @@ struct ScreenChangeMonitor {
                                  reason: skip ? "unchanged_frame" : needsConfirmation ? "candidate_confirmation" : "stable_frame",
                                  quietMilliseconds: quiet, meanDifference: difference.mean, changedFraction: difference.fraction)
         }
+        // Once a candidate passed the match thresholds, use the very next
+        // observation to confirm it instead of waiting another typing-probe cycle.
+        if needsConfirmation {
+            return FrameDecision(recognize: true, stable: false, reason: "candidate_recheck",
+                                 quietMilliseconds: quiet, meanDifference: difference.mean, changedFraction: difference.fraction)
+        }
         let sinceStart = Double(now - (firstObservedAt ?? now)) / 1_000_000
         let sinceRecognition = lastRecognitionAt.map { Double(now - $0) / 1_000_000 } ?? sinceStart
         let probe = sinceStart >= Self.typingProbeMilliseconds && sinceRecognition >= Self.typingProbeMilliseconds

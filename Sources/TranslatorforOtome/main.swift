@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         buildMenu()
         let initialSize = SubtitleTypography.initialContentSize(fontSize: preferences.translationFontSize)
         window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 150), size: initialSize), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "TranslatorforOtome"
+        window.title = "预制菜装盘大师"
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.delegate = self
@@ -279,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.target = self
         }
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 TranslatorforOtome", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 预制菜装盘大师", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         let editItem = NSMenuItem()
         bar.addItem(editItem)

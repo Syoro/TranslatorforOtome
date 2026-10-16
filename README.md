@@ -1,8 +1,10 @@
-# TranslatorforOtome
+# 预制菜装盘大师
 
-独立的 macOS 预翻译对白查看器。已有投屏画面 → 框选对白 → Apple Vision 本地日文 OCR → 预翻译文件匹配 → 置顶译文窗。无需在线翻译服务，不捆绑任何游戏文本。新版代码启动时尝试恢复上次成功加载的预翻译文件，仅显示白色实心、细彩色外轮廓的译文。
+开发项目名为 `TranslatorforOtome`。独立的 macOS 预翻译对白查看器。已有投屏画面 → 框选对白 → Apple Vision 本地日文 OCR → 预翻译文件匹配 → 置顶译文窗。无需在线翻译服务，不捆绑任何游戏文本。新版代码启动时尝试恢复上次成功加载的预翻译文件，仅显示白色实心、细彩色外轮廓的译文。
 
-> 当前交付：0.7.0 已构建并完成打包，等待用户手动测试。根据用户最新要求，Codex 只修改代码和构建，不自动运行单元测试、基准测试或操作 UI 验证。运行时默认记录本地日志，便于根据手动测试反馈定位问题。
+> 当前交付：0.7.1 已构建并完成打包，等待用户手动测试。根据用户最新要求，Codex 只修改代码和构建，不自动运行单元测试、基准测试或操作 UI 验证。运行时默认记录本地日志，便于根据手动测试反馈定位问题。
+
+应用显示名、窗口和菜单名为 **预制菜装盘大师**，图标为雾蓝色纯底上的白色 `^_−☆`。生成脚本见 `scripts/build-icon.swift`，构建时导出全部标准 macOS 图标尺寸并打包为 AppIcon.icns。预览生成在 `dist/AppIconPreview.png`。项目目录、内部可执行文件、Bundle ID、偏好域与日志目录继续使用 TranslatorforOtome，保留原有设置和文件恢复记录。
 
 ## 项目结构
 
@@ -38,7 +40,8 @@ TranslatorforOtome/
 │   └── ScreenCaptureErrorChecks/
 │       └── main.swift            # 权限、截图和 OCR 错误分类检查
 ├── scripts/
-│   ├── build-app.sh              # 编译、生成并签名 .app
+│   ├── build-app.sh              # 编译、生成图标并签名中文名称 .app
+│   ├── build-icon.swift          # 雾蓝纯色底 + 白色 ^_−☆，导出 PNG / iconset
 │   ├── check-capture-errors.sh   # 不截图的错误分类检查
 │   ├── check-appearance.sh       # 独立偏好域的外观检查
 │   ├── benchmark-ocr.sh          # 现有 OCR 合成图片基线
@@ -55,7 +58,7 @@ TranslatorforOtome/
 │       └── 2026-10-15-subtitle-update-design.md # 细轮廓、三行窗口及更新流程
 ├── .build/                       # Swift 编译缓存（生成，不提交）
 └── dist/
-    └── TranslatorforOtome.app    # 可运行的应用包（生成，不提交）
+    └── 预制菜装盘大师.app          # 可运行的应用包（生成，不提交）
 ```
 
 ### 主要文件说明
@@ -122,7 +125,7 @@ cd TranslatorforOtome
 
 ### 更新与旧版本清理（已构建，功能待用户手动测试）
 
-通过 `./scripts/run-app.sh` 更新并启动。构建脚本先在临时目录打包、验证签名，再退出 `dist/TranslatorforOtome.app` 的旧进程并替换旧应用包；成功后移除临时旧包，安装失败或中断时尽量恢复旧包。构建或签名失败发生在替换之前，原应用不受影响。
+通过 `./scripts/run-app.sh` 更新并启动。首次中文名称更新会检查并迁移本项目 `dist/TranslatorforOtome.app` 旧包，成功后使用 `dist/预制菜装盘大师.app`；不改动其他目录副本。新包通过签名验证后清理旧备份，失败时恢复旧路径，恢复失败时保留备份目录。构建脚本先在临时目录打包、验证签名，再退出 `dist/预制菜装盘大师.app` 的旧进程并替换旧应用包；成功后移除临时旧包，安装失败或中断时尽量恢复旧包。构建或签名失败发生在替换之前，原应用不受影响。
 
 如果新旧签名身份校验条件不同，安装成功后只执行 `tccutil reset ScreenCapture local.TranslatorforOtome`，清理本应用的旧录屏授权；不重置其他应用权限，也不删除用户偏好、预翻译文件或源代码。**这不会自动授予新版录屏权限，你仍需要在系统提示中授权。**
 
@@ -138,7 +141,7 @@ cd TranslatorforOtome
 
 ## 截图间隔、存储与内存
 
-自动识别每 0.5 秒观察一次。上一轮截图、分析、OCR 或匹配尚未完成时跳过触发，不排队积压截图。前后小图足够接近、约 450 ms 没有显著变化时才走稳定识别；与已处理的稳定画面相同则跳过 OCR，但待确认的模糊候选会再识别一次。首次观察先等待下一帧。
+自动识别每 0.5 秒观察一次。上一轮截图、分析、OCR 或匹配尚未完成时跳过触发，不排队积压截图。前后小图足够接近、约 450 ms 没有显著变化时才走稳定识别；与已处理的稳定画面相同则跳过 OCR，但待确认的模糊候选会再识别一次。候选已通过首轮匹配时，无论背景是否稳定，下一次观察都优先复核，不再等待 1 秒出字探测窗口；仍需同一候选两次支持，忙时跳过规则不变。首次观察先等待下一帧。
 
 持续出字或动画使画面难以稳定时，每 1 秒最多有限尝试一次 OCR/前缀匹配，保留提前显示能力。短暂停顿中的未匹配先作为等待，画面稳定约 1 秒后才在状态详情报告失败；正文始终保留已有译文。“识别一次”绕过稳定等待，立即识别。稳定只是图像判断，不保证整句已完整，模糊候选仍需两次支持。真实延迟取决于画面、处理耗时和候选确认，尚未测量新流程性能。
 
@@ -148,7 +151,7 @@ cd TranslatorforOtome
 
 ## 偏好设置
 
-点击齿轮图标，或从菜单 **TranslatorforOtome → 偏好设置…** 打开；快捷键为 **Command+,**。
+点击齿轮图标，或从菜单 **预制菜装盘大师 → 偏好设置…** 打开；快捷键为 **Command+,**。
 
 | 设置 | 调整方式 | 默认值 |
 | --- | --- | --- |
@@ -200,8 +203,8 @@ JSON：顶层为原文到译文的对象，译文可以是字符串或包含 `us
 
 1. 完全退出 TranslatorforOtome（Command+Q）。
 2. 在系统设置的“屏幕录制”或“屏幕与系统音频录制”列表中，关闭再打开 TranslatorforOtome 的开关。
-3. 从本项目的 `dist/TranslatorforOtome.app` 重新启动应用并尝试识别。
-4. 若仍提示系统拒绝截图，退出应用，从权限列表移除旧条目，再通过“+”添加当前的 `dist/TranslatorforOtome.app`，开启权限后重新启动。留意其他目录中同名应用的副本。
+3. 从本项目的 `dist/预制菜装盘大师.app` 重新启动应用并尝试识别。
+4. 若仍提示系统拒绝截图，退出应用，从权限列表移除旧条目，再通过“+”添加当前的 `dist/预制菜装盘大师.app`，开启权限后重新启动。留意其他目录中同名应用的副本。
 
 授权开关由用户在系统设置中开启；更新脚本仅在签名校验条件变化时重置本应用旧 ScreenCapture 授权，新版仍需用户重新授权。新版提示会区分“截图权限被系统拒绝”“截图失败”和“OCR 失败”，并显示错误域与编号。只有 ScreenCaptureKit 明确返回权限拒绝时才建议重新授权。
 
@@ -216,7 +219,7 @@ SIGNING_IDENTITY="你的代码签名证书名称" ./scripts/build-app.sh
 
 ## 手动测试与诊断日志
 
-日志保存在当前用户的 **`~/Library/Logs/TranslatorforOtome/`**。可在应用菜单选择 **TranslatorforOtome → 打开日志文件夹**（**Command+L**）；状态图标的详情也显示日志路径。
+日志保存在当前用户的 **`~/Library/Logs/TranslatorforOtome/`**。可在应用菜单选择 **预制菜装盘大师 → 打开日志文件夹**（**Command+L**）；状态图标的详情也显示日志路径。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -231,7 +234,7 @@ SIGNING_IDENTITY="你的代码签名证书名称" ./scripts/build-app.sh
 - `automatic_started` / `automatic_stopped`：识别启停和当前轮询间隔。
 - `scan_completed`：截图、OCR、逐字前缀匹配、稳定等待、匹配及单次总耗时（毫秒），图像像素尺寸、字符数和匹配状态/分数；`fuzzy_prefix_match` 表示模糊前缀提前显示，`ocr_key_match` 表示友好键整句命中，`prefix_coverage` 为对齐覆盖率；`waiting_for_candidate` 表示等待同一模糊候选再次得到支持；**不记录识别原文或译文正文**。
 - 匹配诊断字段：`match_reason`、`candidate_count`（搜索分数下限以上的去重候选数）、`searched_candidates`、`best_score`、`runner_up_score`、`best_coverage`、`matching_similarity`、`minimum_coverage`、`candidate_support`。未命中原因区分 `too_short`、`low_similarity`、`low_coverage`、`ambiguous`、`exact_conflict` / `ocr_key_conflict` 和 `no_candidate_above_search_floor`；搜索下限以下的最高分不计算、不宣称已查明具体错字。
-- 画面分析字段：`frame_reason`、`frame_stable`、`frame_quiet_ms`、`frame_mean_difference`、`frame_changed_fraction`、`frame_analysis_ms`；区分 `first_observation`、`waiting_for_frame`、`stable_frame`、`unchanged_frame`、`candidate_confirmation`、`typing_probe` 和 `analysis_unavailable`。没有执行 OCR 的观察帧仍记录 scan_completed，但不计为 OCR 失败。
+- 画面分析字段：`frame_reason`、`frame_stable`、`frame_quiet_ms`、`frame_mean_difference`、`frame_changed_fraction`、`frame_analysis_ms`；区分 `first_observation`、`waiting_for_frame`、`stable_frame`、`unchanged_frame`、`candidate_confirmation`、`candidate_recheck`（变化画面中的优先复核）、`typing_probe` 和 `analysis_unavailable`。没有执行 OCR 的观察帧仍记录 scan_completed，但不计为 OCR 失败。
 - 显示字段：`had_previous_translation`、`translation_replaced`；`rejection_deferred` 表示暂缓未匹配提示，`waiting_for_dialogue` 表示对白仍在显示。仅下一条成功译文可替换已有正文。
 - `scan_failed`：失败阶段、系统权限预检结果、错误域及编号和底层错误链。权限预检仅用于诊断，不直接决定是否允许截图。
 - `translation_updated` / `subtitle_draw`：译文更新的字符数和视图尺寸，以及 TextKit 实际绘制回调中的字形数、字体、描边粗细；不记录正文。绘制回调出现不代表可见效果已验证。
@@ -258,3 +261,10 @@ swift run --disable-sandbox TranslatorforOtome --check-file "/绝对路径/预�
 ## 免费 OCR 与模糊匹配改进调研
 
 已整理 [免费 OCR 候选、来源及模糊匹配方案](docs/plans/2026-10-15-free-ocr-fuzzy-research.md)：优先改善允许错漏的前缀匹配，再增加可选本地 Manga OCR 后端；PaddleOCR、Tesseract 与 OCR.space 为备选。OCR 备选仍为调研方案，尚未安装模型或接入服务；模糊前缀及比较键已在 0.6.0 构建，设计见 [实现说明](docs/plans/2026-10-16-fuzzy-prefix-design.md)，未运行测试。
+
+
+## 延迟定位与多 OCR 源
+
+2026-10-16 最近一次 0.7.0 手动运行会话（21:18–21:20）中，截图耗时中位数 56.4 ms、OCR 125.27 ms、匹配 6.52 ms；5 条含候选等待计时的记录中位数 1007.34 ms、最大 1516.78 ms。等待计时不是从游戏出字开始测得的总延迟，且不代表所有句子。主要已知优化点是候选优先复核，因此 0.7.1 增加下一观察周期复核路径；新版本改善幅度尚未实测。
+
+多个 OCR 源更适合改善某个引擎经常漏读或错字的情况。串行调用会增加处理步骤，并行调用会增加资源消耗，均不会自动消除已有等待策略。当前优先改善调度，保留原 Apple Vision 及两次候选确认，不新增模型依赖或在线请求。若后续日志显示 OCR 错漏是主要原因，再考虑备用引擎。
