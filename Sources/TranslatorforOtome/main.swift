@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let autoButton = NSButton()
     private let statusButton = NSButton()
     private var translationScroll: NSScrollView!
+    private var updatingTranslationLayout = false
     private let selector = RegionSelector()
     private var store: TranslationStore?
     private var region: CaptureRegion?
@@ -105,20 +106,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         translation.autoresizingMask = [.width]
         translation.isVerticallyResizable = true
         translation.isHorizontallyResizable = false
+        translation.maxSize = NSSize(width: initialSize.width - 24, height: .greatestFiniteMagnitude)
+        translation.textContainer?.containerSize = NSSize(width: initialSize.width - 44, height: .greatestFiniteMagnitude)
+        translation.textContainer?.heightTracksTextView = false
+        translation.textContainer?.maximumNumberOfLines = 0
+        translation.textContainer?.lineBreakMode = .byCharWrapping
         translation.textContainer?.widthTracksTextView = true
         translationScroll = NSScrollView()
         translationScroll.hasVerticalScroller = true
+        translationScroll.hasHorizontalScroller = false
+        translationScroll.autohidesScrollers = true
         translationScroll.scrollerStyle = .overlay
         translationScroll.borderType = .noBorder
         translationScroll.drawsBackground = false
         translationScroll.contentView.drawsBackground = false
         translationScroll.documentView = translation
+        translationScroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(translationViewportChanged(_:)),
+                                               name: NSView.frameDidChangeNotification,
+                                               object: translationScroll.contentView)
         content.addArrangedSubview(translationScroll)
         NSLayoutConstraint.activate([
             translationScroll.widthAnchor.constraint(equalTo: content.widthAnchor),
             translationScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 40)
         ])
         window.minSize = NSSize(width: 260, height: 140)
+        window.contentView?.layoutSubtreeIfNeeded()
+        synchronizeTranslationWidth()
         applyAppearance()
         setTranslation("请选择预翻译文件")
         window.center()
@@ -175,9 +189,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusButton.toolTip = "当前状态：\n" + text
     }
 
+    @objc private func translationViewportChanged(_ notification: Notification) {
+        synchronizeTranslationWidth()
+    }
+
+    private func synchronizeTranslationWidth() {
+        guard let scroll = translationScroll, !updatingTranslationLayout else { return }
+        let viewport = scroll.contentView.bounds.size
+        guard viewport.width > 0 else { return }
+        updatingTranslationLayout = true
+        defer { updatingTranslationLayout = false }
+        translation.minSize = NSSize(width: 0, height: max(0, viewport.height))
+        translation.maxSize = NSSize(width: viewport.width, height: .greatestFiniteMagnitude)
+        translation.setFrameSize(NSSize(width: viewport.width, height: max(viewport.height, translation.frame.height)))
+        translation.textContainer?.containerSize = NSSize(width: max(1, viewport.width - translation.textContainerInset.width * 2),
+                                                         height: .greatestFiniteMagnitude)
+        translation.sizeToFit()
+        translation.needsDisplay = true
+    }
+
     private func setTranslation(_ text: String) {
+        let contentChanged = translation.string != text
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = SubtitleTypography.lineSpacing
+        paragraph.lineBreakMode = .byCharWrapping
         let attributes: [NSAttributedString.Key: Any] = [
             .font: SubtitleTypography.font(size: preferences.translationFontSize),
             .foregroundColor: NSColor.white,
@@ -188,11 +223,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         subtitleLayoutManager.needsDrawDiagnostic = true
         translation.typingAttributes = attributes
         translation.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+        synchronizeTranslationWidth()
+        if contentChanged { translation.scrollRangeToVisible(NSRange(location: 0, length: 0)) }
         translation.needsDisplay = true
         DiagnosticLog.shared.record("translation_updated", fields: [
             "character_count": text.count, "view_width": translation.bounds.width,
             "view_height": translation.bounds.height, "outline_width": preferences.outlineWidth,
-            "font_size": preferences.translationFontSize
+            "font_size": preferences.translationFontSize,
+            "viewport_width": translationScroll?.contentView.bounds.width ?? 0,
+            "container_width": translation.textContainer?.containerSize.width ?? 0,
+            "wrapping": "character"
         ])
     }
 
