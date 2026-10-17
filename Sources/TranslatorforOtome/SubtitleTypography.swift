@@ -31,6 +31,7 @@ final class SubtitleLayoutManager: NSLayoutManager {
     /// Visible width outside the white glyph, in points.
     var outlineWidth: CGFloat = 0.7
     var needsDrawDiagnostic = true
+    var displayRevision = 0
 
     override func showCGGlyphs(_ glyphs: UnsafePointer<CGGlyph>, positions: UnsafePointer<CGPoint>, count glyphCount: Int, font: NSFont, textMatrix: CGAffineTransform, attributes: [NSAttributedString.Key: Any], in context: CGContext) {
         // TextKit supplies the actual fallback font, positions and configured
@@ -54,7 +55,7 @@ final class SubtitleLayoutManager: NSLayoutManager {
             DiagnosticLog.shared.record("subtitle_draw", fields: [
                 "glyph_count": glyphCount, "font": font.fontName,
                 "font_size": font.pointSize, "outline_width": outlineWidth,
-                "renderer": "textkit-native"
+                "renderer": "textkit-native", "display_revision": displayRevision
             ])
         }
     }

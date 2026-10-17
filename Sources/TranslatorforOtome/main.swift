@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import TranslationCore
 import UniformTypeIdentifiers
 
@@ -21,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var preferences = AppearancePreferences.load()
     private var preferencesController: PreferencesWindowController?
-    private let translation = NSTextView()
+    private let translation = SubtitleTextView()
     private let subtitleLayoutManager = SubtitleLayoutManager()
     private var toolbarButtons: [NSButton] = []
     private let autoButton = NSButton()
@@ -105,6 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         translation.isSelectable = true
         translation.isRichText = true
         translation.drawsBackground = false
+        translation.wantsLayer = true
+        translation.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        translation.layer?.backgroundColor = NSColor.clear.cgColor
         translation.textContainerInset = NSSize(width: 10, height: 8)
         translation.autoresizingMask = [.width]
         translation.isVerticallyResizable = true
@@ -116,6 +120,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         translation.textContainer?.lineBreakMode = .byCharWrapping
         translation.textContainer?.widthTracksTextView = true
         translationScroll = NSScrollView()
+        let subtitleClip = SubtitleClipView()
+        subtitleClip.drawsBackground = false
+        subtitleClip.wantsLayer = true
+        subtitleClip.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        subtitleClip.layer?.backgroundColor = NSColor.clear.cgColor
+        translationScroll.contentView = subtitleClip
+        translationScroll.wantsLayer = true
+        translationScroll.layer?.backgroundColor = NSColor.clear.cgColor
         translationScroll.hasVerticalScroller = true
         translationScroll.hasHorizontalScroller = false
         translationScroll.autohidesScrollers = true
@@ -218,6 +230,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func setTranslation(_ text: String) {
+        // Submit content, layout and surface invalidation in one transaction;
+        // there is no empty-string frame between the old and new subtitle.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let previousCharacterCount = translation.string.count
+        let previousViewHeight = translation.bounds.height
+        translation.displayRevision += 1
         let contentChanged = translation.string != text
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = SubtitleTypography.lineSpacing
@@ -230,18 +250,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         subtitleLayoutManager.outlineColor = preferences.outlineColor
         subtitleLayoutManager.outlineWidth = preferences.outlineWidth
         subtitleLayoutManager.needsDrawDiagnostic = true
+        subtitleLayoutManager.displayRevision = translation.displayRevision
         translation.typingAttributes = attributes
         translation.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
         synchronizeTranslationWidth()
         if contentChanged { translation.scrollRangeToVisible(NSRange(location: 0, length: 0)) }
+        // Invalidate the full viewport, not just the new glyph bounds: the old
+        // subtitle may have been wider, taller, scrolled or thickly outlined.
         translation.needsDisplay = true
+        translationScroll?.contentView.needsDisplay = true
+        translationScroll?.needsDisplay = true
+        window.contentView?.needsDisplay = true
+        window.invalidateShadow()
         DiagnosticLog.shared.record("translation_updated", fields: [
             "character_count": text.count, "view_width": translation.bounds.width,
             "view_height": translation.bounds.height, "outline_width": preferences.outlineWidth,
             "font_size": preferences.translationFontSize,
             "viewport_width": translationScroll?.contentView.bounds.width ?? 0,
             "container_width": translation.textContainer?.containerSize.width ?? 0,
-            "wrapping": "character"
+            "wrapping": "character", "display_revision": translation.displayRevision,
+            "previous_character_count": previousCharacterCount, "previous_view_height": previousViewHeight,
+            "redraw": "clear_full_viewport"
         ])
     }
 
