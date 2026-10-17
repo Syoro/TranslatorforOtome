@@ -94,6 +94,10 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
     private let similarityLabel = NSTextField(labelWithString: "85%")
     private let translationField = NSTextField()
     private let translationStepper = NSStepper()
+    private let settingsStack = NSStackView()
+    private let moreSection = NSStackView()
+    private let moreButton = NSButton(title: "更多", target: nil, action: nil)
+    private var moreExpanded = false
 
     init(preferences: AppearancePreferences, onChange: @escaping (AppearancePreferences) -> Void) {
         self.preferences = preferences
@@ -105,16 +109,18 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         super.init(window: panel)
         buildInterface()
         refreshControls()
+        resizeToFitSettings()
         panel.center()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private func buildInterface() {
-        let stack = NSStackView()
+        let stack = settingsStack
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 18
+        stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         window!.contentView!.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -177,15 +183,55 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         progressiveToggle.target = self
         progressiveToggle.action = #selector(progressiveChanged)
         stack.addArrangedSubview(progressiveToggle)
+        moreButton.target = self
+        moreButton.action = #selector(toggleMore)
+        moreButton.isBordered = false
+        moreButton.imagePosition = .imageLeading
+        moreButton.alignment = .left
+        moreButton.setAccessibilityLabel("展开更多设置")
+        updateMoreButton()
+        stack.addArrangedSubview(moreButton)
+        moreSection.orientation = .vertical
+        moreSection.alignment = .leading
+        moreSection.spacing = 18
+        moreSection.widthAnchor.constraint(equalToConstant: 472).isActive = true
+        stack.addArrangedSubview(moreSection)
+        stack.setVisibilityPriority(.notVisible, for: moreSection)
         configurePercentSlider(coverageSlider, label: coverageLabel, name: "提前显示比例", action: #selector(coverageChanged))
-        stack.addArrangedSubview(row("提前显示比例", controls: [coverageSlider, coverageLabel]))
+        moreSection.addArrangedSubview(row("提前显示比例", controls: [coverageSlider, coverageLabel]))
         configurePercentSlider(similaritySlider, label: similarityLabel, name: "匹配相似度", action: #selector(similarityChanged))
-        stack.addArrangedSubview(row("匹配相似度", controls: [similaritySlider, similarityLabel]))
+        moreSection.addArrangedSubview(row("匹配相似度", controls: [similaritySlider, similarityLabel]))
         let explanation = NSTextField(wrappingLabelWithString: "相似度越低越容忍错漏，也更容易误配；提前比例控制整句出现多少。模糊匹配至少 8 个有效字符，候选接近时等待。图标隐藏后可用 ⌘, 打开设置。")
         explanation.widthAnchor.constraint(equalToConstant: 472).isActive = true
-        stack.addArrangedSubview(explanation)
-        stack.addArrangedSubview(NSTextField(labelWithString: "白色字心。描边 0 pt 为关闭；底色不透明度 0% 为全透明。"))
-        stack.addArrangedSubview(NSButton(title: "恢复默认", target: self, action: #selector(restoreDefaults)))
+        moreSection.addArrangedSubview(explanation)
+        moreSection.addArrangedSubview(NSTextField(labelWithString: "白色字心。描边 0 pt 为关闭；底色不透明度 0% 为全透明。"))
+        moreSection.addArrangedSubview(NSButton(title: "恢复默认", target: self, action: #selector(restoreDefaults)))
+    }
+
+    private func updateMoreButton() {
+        moreButton.image = NSImage(systemSymbolName: moreExpanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        moreButton.setAccessibilityLabel(moreExpanded ? "收起更多设置" : "展开更多设置")
+    }
+
+    @objc private func toggleMore() {
+        if moreExpanded { window?.makeFirstResponder(moreButton) }
+        moreExpanded.toggle()
+        settingsStack.setVisibilityPriority(moreExpanded ? .mustHold : .notVisible, for: moreSection)
+        updateMoreButton()
+        resizeToFitSettings()
+        DiagnosticLog.shared.record("preferences_more_toggled", fields: ["expanded": moreExpanded])
+    }
+
+    private func resizeToFitSettings() {
+        guard let window else { return }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let size = NSSize(width: 520, height: ceil(settingsStack.fittingSize.height) + 48)
+        let targetSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: size)).size
+        var frame = window.frame
+        frame.origin.y += frame.height - targetSize.height
+        frame.size = targetSize
+        window.setFrame(frame, display: true, animate: false)
     }
 
     private func configurePercentSlider(_ slider: NSSlider, label: NSTextField, name: String, action: Selector) {
