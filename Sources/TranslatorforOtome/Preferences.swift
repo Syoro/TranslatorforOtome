@@ -205,7 +205,7 @@ final class PreferencesWindowController: NSWindowController, NSTextFieldDelegate
         explanation.widthAnchor.constraint(equalToConstant: 472).isActive = true
         moreSection.addArrangedSubview(explanation)
         moreSection.addArrangedSubview(NSTextField(labelWithString: "白色字心。描边 0 pt 为关闭；底色不透明度 0% 为全透明。"))
-        moreSection.addArrangedSubview(NSButton(title: "恢复默认", target: self, action: #selector(restoreDefaults)))
+        stack.addArrangedSubview(NSButton(title: "恢复默认", target: self, action: #selector(restoreDefaults)))
     }
 
     private func updateMoreButton() {

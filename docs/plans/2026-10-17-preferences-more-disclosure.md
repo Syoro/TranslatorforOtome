@@ -9,3 +9,8 @@
 原控件和事件处理继续使用，未改变 AppearancePreferences 编码、保存值、默认值或 OCR/匹配逻辑。新增 preferences_more_toggled 只记录展开布尔值。
 
 仅编译打包，由用户手动确认展开/折叠、窗口高度、控件可用性及恢复默认；未自动执行界面或功能测试。
+
+
+## 用户补充：恢复默认独立放在最下面
+
+0.8.2 按用户最新要求将恢复默认按钮移回 settingsStack 的最后一个 arrangedSubview，位于 moreSection 之后，因此不受折叠可见优先级影响。更多区域只保留两项匹配参数及说明；按钮功能不变，仍沿用按 fittingSize 调整窗口高度。
