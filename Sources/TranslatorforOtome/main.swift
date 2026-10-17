@@ -20,6 +20,10 @@ if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--check-file" 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
+    private var toolbarStack: NSStackView?
+    private var controlsVisible = true
+    private var updatingWindowPresentation = false
+    private static let focusedWindowStyle: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
     private var preferences = AppearancePreferences.load()
     private var preferencesController: PreferencesWindowController?
     private let translation = SubtitleTextView()
@@ -66,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         buildMenu()
         let initialSize = SubtitleTypography.initialContentSize(fontSize: preferences.translationFontSize)
-        window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 150), size: initialSize), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window = SubtitleWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 150), size: initialSize), styleMask: Self.focusedWindowStyle, backing: .buffered, defer: false)
         window.title = "预制菜装盘大师"
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -86,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             content.bottomAnchor.constraint(equalTo: window.contentView!.bottomAnchor, constant: -12)
         ])
         let controls = NSStackView()
+        toolbarStack = controls
         controls.spacing = 8
         controls.widthAnchor.constraint(equalToConstant: 6 * 28 + 5 * 8).isActive = true
         controls.heightAnchor.constraint(equalToConstant: 26).isActive = true
@@ -98,7 +103,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls.addArrangedSubview(iconButton(symbol: "gearshape", help: "偏好设置（Command+,）", action: #selector(openPreferences)))
         configureIcon(statusButton, symbol: "info.circle", help: "查看文件、选区和当前状态", action: #selector(showCurrentStatus))
         controls.addArrangedSubview(statusButton)
-        content.addArrangedSubview(controls)
+        // Keep the toolbar's layout space while hiding its child stack, so
+        // subtitles do not jump when focus moves between the game and this app.
+        let toolbarHost = NSView()
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        toolbarHost.addSubview(controls)
+        NSLayoutConstraint.activate([
+            toolbarHost.widthAnchor.constraint(equalToConstant: 6 * 28 + 5 * 8),
+            toolbarHost.heightAnchor.constraint(equalToConstant: 26),
+            controls.leadingAnchor.constraint(equalTo: toolbarHost.leadingAnchor),
+            controls.topAnchor.constraint(equalTo: toolbarHost.topAnchor)
+        ])
+        toolbarHost.setContentHuggingPriority(.required, for: .vertical)
+        content.addArrangedSubview(toolbarHost)
 
         translation.frame = NSRect(x: 0, y: 0, width: initialSize.width - 24, height: SubtitleTypography.threeLineTextHeight(fontSize: preferences.translationFontSize))
         translation.textContainer?.replaceLayoutManager(subtitleLayoutManager)
@@ -153,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        updateWindowPresentation()
         DiagnosticLog.shared.record("window_ready", fields: [
             "content_width": initialSize.width, "content_height": initialSize.height,
             "font": SubtitleTypography.font(size: preferences.translationFontSize).fontName,
@@ -162,6 +180,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "progressive_enabled": preferences.progressiveEnabled, "progressive_coverage": preferences.progressiveCoverage, "matching_similarity": preferences.matchingSimilarity
         ])
         restoreLastFile()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { updateWindowPresentation() }
+    func windowDidResignKey(_ notification: Notification) { updateWindowPresentation() }
+    func windowDidDeminiaturize(_ notification: Notification) { updateWindowPresentation(force: true) }
+    func windowDidExitFullScreen(_ notification: Notification) { updateWindowPresentation(force: true) }
+    func applicationDidBecomeActive(_ notification: Notification) { updateWindowPresentation() }
+    func applicationDidResignActive(_ notification: Notification) { updateWindowPresentation() }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        window.makeKeyAndOrderFront(nil)
+        updateWindowPresentation(force: true)
+        return true
+    }
+
+    private func updateWindowPresentation(force: Bool = false) {
+        guard let window, let toolbarStack, translationScroll != nil,
+              !updatingWindowPresentation, !window.isMiniaturized else { return }
+        let focused = window.isKeyWindow && NSApp.isActive
+        guard force || focused != controlsVisible else { return }
+        updatingWindowPresentation = true
+        defer { updatingWindowPresentation = false }
+        controlsVisible = focused
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        // Preserve the content's screen rectangle, rather than the outer frame:
+        // removing a titlebar must not move or resize the subtitle viewport.
+        if !window.styleMask.contains(.fullScreen) {
+            let contentRect = window.contentRect(forFrameRect: window.frame)
+            let style: NSWindow.StyleMask = focused ? Self.focusedWindowStyle : [.borderless]
+            let minimumFrame = NSRect(x: 0, y: 0, width: 260, height: 140)
+            let minimumContent = NSWindow.contentRect(forFrameRect: minimumFrame, styleMask: Self.focusedWindowStyle).size
+            window.minSize = focused ? minimumFrame.size : minimumContent
+            window.styleMask = style
+            window.setFrame(NSWindow.frameRect(forContentRect: contentRect, styleMask: style), display: true)
+        }
+        window.titleVisibility = focused ? .visible : .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(kind)?.isHidden = !focused
+        }
+        toolbarStack.isHidden = !focused
+        window.hasShadow = focused
+        window.isMovableByWindowBackground = focused
+        window.backgroundColor = focused ? preferences.backgroundColor.withAlphaComponent(preferences.backgroundOpacity) : .clear
+        translationScroll.hasVerticalScroller = focused
+        window.contentView?.layoutSubtreeIfNeeded()
+        synchronizeTranslationWidth()
+        translation.needsDisplay = true
+        translationScroll.contentView.needsDisplay = true
+        window.contentView?.needsDisplay = true
+        window.invalidateShadow()
+        DiagnosticLog.shared.record("window_presentation_changed", fields: [
+            "focused": focused, "controls_visible": focused, "subtitle_only": !focused,
+            "content_width": window.contentView?.bounds.width ?? 0,
+            "content_height": window.contentView?.bounds.height ?? 0
+        ])
     }
 
     private func iconButton(symbol: String, help: String, action: Selector) -> NSButton {
@@ -353,7 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func applyAppearance() {
         window.isOpaque = false
         window.alphaValue = 1
-        window.backgroundColor = preferences.backgroundColor.withAlphaComponent(preferences.backgroundOpacity)
+        window.backgroundColor = controlsVisible ? preferences.backgroundColor.withAlphaComponent(preferences.backgroundOpacity) : .clear
         window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: .darkAqua)
         translation.drawsBackground = false

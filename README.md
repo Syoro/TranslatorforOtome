@@ -2,7 +2,7 @@
 
 开发项目名为 `TranslatorforOtome`。独立的 macOS 预翻译对白查看器。已有投屏画面 → 框选对白 → Apple Vision 本地日文 OCR → 预翻译文件匹配 → 置顶译文窗。无需在线翻译服务，不捆绑任何游戏文本。新版代码启动时尝试恢复上次成功加载的预翻译文件，仅显示白色实心、细彩色外轮廓的译文。
 
-> 当前交付：0.7.2 已构建并完成打包，等待用户手动测试。根据用户最新要求，Codex 只修改代码和构建，不自动运行单元测试、基准测试或操作 UI 验证。运行时默认记录本地日志，便于根据手动测试反馈定位问题。
+> 当前交付：0.8.0 已构建并完成打包，等待用户手动测试。根据用户最新要求，Codex 只修改代码和构建，不自动运行单元测试、基准测试或操作 UI 验证。运行时默认记录本地日志，便于根据手动测试反馈定位问题。
 
 应用显示名、窗口和菜单名为 **预制菜装盘大师**，图标为雾蓝色纯底上的白色 `^_−☆`。生成脚本见 `scripts/build-icon.swift`，构建时导出全部标准 macOS 图标尺寸并打包为 AppIcon.icns。预览生成在 `dist/AppIconPreview.png`。项目目录、内部可执行文件、Bundle ID、偏好域与日志目录继续使用 TranslatorforOtome，保留原有设置和文件恢复记录。
 
@@ -29,6 +29,7 @@ TranslatorforOtome/
 │       ├── ScreenChangeMonitor.swift # 小图比较、等待稳定、去重与有限出字探测
 │       ├── SubtitleTypography.swift # 字体、细外描边与三行窗口尺寸
 │       ├── SubtitleSurface.swift    # 透明文本/视口清屏、滚动重绘与残影诊断
+│       ├── SubtitleWindow.swift     # 无边框模式仍允许点击恢复窗口焦点
 │       ├── DiagnosticLog.swift     # 本地运行日志、错误与耗时、日志轮转
 │       └── Preferences.swift     # 外观设置、偏好窗口与自动保存
 ├── Tests/
@@ -73,6 +74,7 @@ TranslatorforOtome/
 | [ScreenChangeMonitor.swift](Sources/TranslatorforOtome/ScreenChangeMonitor.swift) | 生成小尺寸灰度采样，比较前后画面与已处理画面；等待稳定、跳过重复 OCR，并为持续出字保留有限探测。 |
 | [Preferences.swift](Sources/TranslatorforOtome/Preferences.swift) | 管理底色、不透明度、译文字号、描边颜色及粗细、图标不透明度、逐字对白开关和比例；创建设置窗口，使用 UserDefaults 保存与恢复偏好。调整外观设置时修改。 |
 | [SubtitleTypography.swift](Sources/TranslatorforOtome/SubtitleTypography.swift) | 优先使用本机苹方字体，先画彩色轮廓再画白字，计算当前字号的三行译文初始窗口高度。 |
+| [SubtitleWindow.swift](Sources/TranslatorforOtome/SubtitleWindow.swift) | 无边框字幕窗口仍可成为 key/main window，允许点击译文恢复标题栏和图标。 |
 | [SubtitleSurface.swift](Sources/TranslatorforOtome/SubtitleSurface.swift) | 透明文字和滚动视口先清除旧像素再绘制，滚动后显式重绘可见文档，避免旧描边、旧行残留。 |
 | [DiagnosticLog.swift](Sources/TranslatorforOtome/DiagnosticLog.swift) | 写入按行 JSON 日志，记录会话、阶段耗时和错误域/编号；单文件 2 MiB 轮转并保留 3 个备份，不记录截图及对白正文。 |
 | [CSQLite](Sources/CSQLite/module.modulemap) | 系统 SQLite 的桥接声明和头文件，不包含第三方 SQLite 源码。 |
@@ -140,6 +142,14 @@ cd TranslatorforOtome
 主窗口从左到右提供六个图标：打开/替换预翻译文件、框选区域、识别一次、开始/停止自动识别、偏好设置、当前状态。图标不显示方形边框或底片，颜色跟随文字描边，默认 100% 不透明；可在偏好设置单独调整 0–100% 不透明度。每个图标都有悬停说明和辅助功能名称。状态图标可查看文件名、选区和详细错误信息。
 
 默认窗口宽度为 **420 点**，高度按当前字号的 **三行译文＋一行图标** 计算；**Command+0** 使用 260 点宽的三行小窗口，**Command+1** 恢复三行默认窗口。窗口最小尺寸仍为 260×140 点，图标操作栏保留，长译文可滚动或手动拉大窗口。
+
+## 非聚焦时仅显示译文
+
+主译文窗口失去焦点（例如回到游戏、切换其他应用或打开偏好窗口）时，自动隐藏应用标题栏、关闭/最小化/缩放三个按钮、六个操作图标、阴影、背景及滚动条，只显示透明底上的译文。窗口仍置顶，自动识别和旧译文保留逻辑继续运行。
+
+点击可见译文文字重新聚焦，或点击 Dock 中的“预制菜装盘大师”，恢复正常窗口与图标。聚焦后恢复你设定的底色、底色不透明度、图标颜色/不透明度；这些偏好不会被自动模式覆盖，Command+, 仍可打开设置。
+
+切换时保留内容区的屏幕位置与尺寸，隐藏图标的布局空间仍保留，以避免文字上下跳动。非聚焦状态关闭背景拖动和窗口边框操作，聚焦后可继续移动、缩放。系统原生全屏状态只隐藏可见控件，不强行修改全屏 styleMask；最小化时不修改窗口样式。实际焦点恢复、切换位置、窗口边缘及全屏/最小化表现等待用户手动确认。
 
 ## 截图间隔、存储与内存
 
@@ -240,6 +250,7 @@ SIGNING_IDENTITY="你的代码签名证书名称" ./scripts/build-app.sh
 - 显示字段：`had_previous_translation`、`translation_replaced`；`rejection_deferred` 表示暂缓未匹配提示，`waiting_for_dialogue` 表示对白仍在显示。仅下一条成功译文可替换已有正文。
 - `scan_failed`：失败阶段、系统权限预检结果、错误域及编号和底层错误链。权限预检仅用于诊断，不直接决定是否允许截图。
 - `translation_updated` / `subtitle_draw` / `subtitle_surface_cleared`：更新前后字符数及视图尺寸、绘制修订号、TextKit 绘制字形数/字体/描边粗细及清屏回调尺寸；不记录正文。相同 display_revision 用于关联一次更新和重绘，日志出现不代表用户可见效果已验证。
+- `window_presentation_changed`：焦点、控件可见性、是否仅字幕及内容区尺寸，便于定位模式切换。
 - `appearance_changed` / `app_terminate`：样式修改与正常退出。未捕获的 Objective-C 异常记录名称和调用栈；这不替代 macOS 自身的完整崩溃报告。
 
 请你手动重点查看：白色实心字与细彩色外沿是否符合预期、初始窗口是否约为三行、六个图标和悬停说明是否正常、重启是否恢复文件，以及新版的录屏授权是否可用。出现问题时，告诉我操作和大概时间，我会读取对应 `app.log` 与构建日志定位；如果程序直接崩溃，再结合 `~/Library/Logs/DiagnosticReports/` 下本应用的系统报告。
