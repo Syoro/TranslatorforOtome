@@ -92,7 +92,7 @@ TranslatorforOtome/
 
 ## Git 与更新记录
 
-本目录有独立的 `.git` 仓库，与 LunaTranslator 分开管理。Git 保存每次提交的实际文件差异；[CHANGELOG.md](CHANGELOG.md) 汇总各版本的功能与文档变化。当前仅有本地仓库，未配置远程仓库。
+本目录有独立的 `.git` 仓库，与 LunaTranslator 分开管理。Git 保存每次提交的实际文件差异；[CHANGELOG.md](CHANGELOG.md) 汇总各版本的功能与文档变化。远程仓库为 [Syoro/TranslatorforOtome](https://github.com/Syoro/TranslatorforOtome)。2026-10-25 创建并以 Private（私有）状态上传，保留全部既有提交；在用户明确决定公开前保持私有。未获授权的账号不能查看或下载。远程默认分支为 `main`，当前本地开发分支 `codex/macos-prototype` 跟踪 `origin/main`；后续在本项目目录中使用 `git push origin HEAD:main` 上传已提交的更新。预翻译数据库、截图、日志、`.build/` 和 `dist/` 不在此次上传范围内。
 
 在项目目录中查看历史：
 
