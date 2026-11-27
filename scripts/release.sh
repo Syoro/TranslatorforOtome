@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 生成给普通用户下载的安装包：通用二进制（Apple 芯片 + Intel）→ 签名 .app → DMG。
+# 生成给普通用户下载的安装包：Apple 芯片版 → 签名 .app → DMG。
 # 与 build-app.sh 分开：不替换 dist/ 中的开发版应用，不退出进程，不重置任何权限。
 #
 # 用法：
@@ -47,18 +47,15 @@ mkdir -p "$out_dir"
 work=$(mktemp -d "$PWD/dist/.release.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-# 1. 分别编译两种架构，再合并成一个通用二进制。
-binaries=()
-for arch in arm64 x86_64; do
-    triple="$arch-apple-macosx$min_macos"
-    scratch="$PWD/.build/release-$arch"
-    print "[release] building $triple"
-    swift build -c release --product "$executable" --disable-sandbox --triple "$triple" --scratch-path "$scratch"
-    binaries+=("$(swift build -c release --triple "$triple" --scratch-path "$scratch" --show-bin-path)/$executable")
-done
+# 1. 只编译 Apple 芯片（arm64）版本。没有 Intel Mac 可供测试，因此不发布 x86_64。
+triple="arm64-apple-macosx$min_macos"
+scratch="$PWD/.build/release-arm64"
+print "[release] building $triple"
+swift build -c release --product "$executable" --disable-sandbox --triple "$triple" --scratch-path "$scratch"
+binary="$(swift build -c release --triple "$triple" --scratch-path "$scratch" --show-bin-path)/$executable"
 app="$work/$app_name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/$executable"
+cp "$binary" "$app/Contents/MacOS/$executable"
 lipo -info "$app/Contents/MacOS/$executable"
 
 # 2. 图标。

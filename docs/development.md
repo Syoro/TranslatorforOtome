@@ -45,7 +45,7 @@ TranslatorforOtome/
 │       └── main.swift            # 权限、截图和 OCR 错误分类检查
 ├── scripts/
 │   ├── build-app.sh              # 编译、生成图标并签名中文名称 .app
-│   ├── release.sh                # 生成给用户下载的通用二进制 DMG（不替换开发版）
+│   ├── release.sh                # 生成给用户下载的 Apple 芯片 DMG（不替换开发版）
 │   ├── build-icon.swift          # 雾蓝纯色底 + 白色 ^_−☆，导出 PNG / iconset
 │   ├── check-capture-errors.sh   # 不截图的错误分类检查
 │   ├── check-appearance.sh       # 独立偏好域的外观检查
@@ -85,7 +85,7 @@ TranslatorforOtome/
 | [CSQLite](../Sources/CSQLite/module.modulemap) | 系统 SQLite 的桥接声明和头文件，不包含第三方 SQLite 源码。 |
 | [核心检查程序](../Tests/TranslationCoreTests/main.swift) | 检查文本归一化、模糊匹配、冲突过滤、JSON 格式、文件替换、SQLite 只读和非法输入；不依赖 XCTest，可在 Command Line Tools 环境运行。 |
 | [build-app.sh](../scripts/build-app.sh) | 构建 release 应用，生成 `Info.plist`，复制可执行文件并使用指定证书或本机临时签名。调整应用版本、标识或打包流程时修改。 |
-| [release.sh](../scripts/release.sh) | 分别编译 arm64 与 x86_64 并合并为通用二进制，用固定证书签名 .app 与 DMG，输出到 `dist/release/`；版本号读取自 build-app.sh，不替换开发版、不重置权限。步骤见 [release.md](release.md)。 |
+| [release.sh](../scripts/release.sh) | 只编译 arm64（Apple 芯片）版本，用固定证书签名 .app 与 DMG，输出到 `dist/release/`；版本号读取自 build-app.sh，不替换开发版、不重置权限。步骤见 [release.md](release.md)。 |
 | [app-lifecycle.swift](../scripts/app-lifecycle.swift) | 更新前退出本应用在固定管理路径中的进程，不删除其他路径的应用。 |
 | [run-app.sh](../scripts/run-app.sh) | 先执行构建和旧版本替换，再打开固定管理路径中的应用。 |
 | [错误分类检查](../scripts/check-capture-errors.sh) | 编译并执行模拟错误检查，区分明确权限拒绝、其他截图错误和 OCR 错误，不捕获用户屏幕。 |

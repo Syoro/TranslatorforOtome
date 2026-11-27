@@ -42,7 +42,7 @@ SIGNING_IDENTITY="Syoro Code Signing" ./scripts/release.sh
 
 脚本会：
 
-1. 分别编译 Apple 芯片（arm64）和 Intel（x86_64）版本，用 `lipo` 合成通用二进制；
+1. 只编译 Apple 芯片（arm64）版本。没有 Intel Mac 可供测试，暂不发布 Intel 版；
 2. 生成图标和 `Info.plist`，版本号从 `scripts/build-app.sh` 读取（版本只在那里维护）；
 3. 用指定证书签名并校验 `.app`；
 4. 生成带「Applications」快捷方式的 DMG，签名并校验；
@@ -66,7 +66,7 @@ SIGNING_IDENTITY="Syoro Code Signing" ./scripts/run-app.sh
 
 1. 双击生成的 DMG，把应用拖到「应用程序」，打开一次。
 2. 确认首次打开、录屏授权、加载文件、框选、自动识别都正常。
-3. 用旧版本覆盖安装新版本，确认**不需要**重新授予录屏权限。
+3. 用新版本覆盖安装旧版本，确认**不需要**重新授予录屏权限。
 
 ## 四、上传到 GitHub Releases
 
