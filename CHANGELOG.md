@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 2026-11-29：DMG 文件名改为英文 `TranslatorforOtome-<版本>.dmg`（GitHub 会删除附件名中的中文），卷名和应用名不变；README 下载步骤附上 Releases 链接。改写 Git 历史，将提交作者统一为 GitHub noreply 邮箱并移除文档中的本机路径。
 - 2026-11-27：README 改写为面向无计算机基础用户的安装与使用说明（下载 DMG、首次打开放行、屏幕录制授权、日常使用、常见问题）；原开发者内容移至 docs/development.md 并修正相对链接。应用功能未变，DMG 发布包尚未制作。
 - 2026-11-27：新增 scripts/release.sh，生成仅支持 Apple 芯片（arm64）、使用固定自签名证书签名的 DMG（无 Intel Mac 可测试，暂不发布 Intel 版），输出到 dist/release/；新增 docs/release.md 说明证书生成、备份、发布自测与上传流程。脚本在 Linux 环境编写，尚未在 Mac 上运行。
 - 2026-10-25：建立 GitHub 私有远程仓库，上传既有源码和完整提交历史；更新 README 中的仓库地址、分支及上传说明。应用功能和版本未变，未发布安装包。

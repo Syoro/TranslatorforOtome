@@ -21,7 +21,7 @@
 
 ## 第一步：下载并安装
 
-1. 打开本项目的 **Releases（发布）页面**，下载最新版的 `预制菜装盘大师.dmg`。
+1. 打开本项目的 **[Releases（发布）页面](https://github.com/Syoro/TranslatorforOtome/releases/latest)**，在「Assets」下面点击下载 `TranslatorforOtome-版本号.dmg`（例如 `TranslatorforOtome-0.8.2.dmg`）。
 2. 双击下载好的 `.dmg` 文件，会弹出一个窗口。
 3. 把里面的 **「预制菜装盘大师」图标** 拖到旁边的 **「Applications」文件夹** 上，松开鼠标。
 4. 等复制完成后，可以把这个窗口关掉。在访达（Finder）左侧找到这个 dmg 磁盘，点旁边的 ⏏ 推出。

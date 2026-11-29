@@ -55,7 +55,7 @@ SIGNING_IDENTITY="Syoro Code Signing" ./scripts/release.sh
 2. 生成图标和 `Info.plist`，版本号从 `scripts/build-app.sh` 读取（版本只在那里维护）；
 3. 用指定证书签名并校验 `.app`；
 4. 生成带 **Applications** 快捷方式的 DMG，签名并校验；
-5. 输出到 `dist/release/预制菜装盘大师-<版本>.dmg`，同时生成 `.sha256` 校验文件。
+5. 输出到 `dist/release/TranslatorforOtome-<版本>.dmg`，同时生成 `.sha256` 校验文件。文件名用英文，因为 GitHub 会删除附件文件名中的中文；打开 DMG 后显示的名称和应用名仍是「预制菜装盘大师」。
 
 第一次签名时会弹窗提示 **codesign wants to sign using key "Syoro Code Signing" in your keychain**。输入开机密码后点 **Always Allow**（点 Allow 的话每次构建都会再问）。
 
@@ -95,7 +95,7 @@ SIGNING_IDENTITY="Syoro Code Signing" ./scripts/run-app.sh
 命令行方式（需要已登录 `gh`）：
 
 ```sh
-gh release create v0.8.2 "dist/release/预制菜装盘大师-0.8.2.dmg" "dist/release/预制菜装盘大师-0.8.2.dmg.sha256" \
+gh release create v0.8.2 "dist/release/TranslatorforOtome-0.8.2.dmg" "dist/release/TranslatorforOtome-0.8.2.dmg.sha256" \
   --title "预制菜装盘大师 0.8.2" --notes "更新内容见 CHANGELOG.md"
 ```
 
