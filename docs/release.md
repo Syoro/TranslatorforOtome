@@ -12,8 +12,16 @@
 
 在你的 Mac 上：
 
-1. 打开 **Keychain Access**：按 ⌘ + 空格打开 Spotlight，输入 `Keychain Access` 回车。
-2. 菜单栏选 **Keychain Access → Certificate Assistant → Create a Certificate…**。
+1. 打开证书助理，下面两种方法任选一种：
+   - **方法一**：在 Terminal 运行 `open -a "Keychain Access"`，然后点屏幕左上角 苹果图标  右边加粗的 **Keychain Access** 菜单 → **Certificate Assistant ▸** → **Create a Certificate…**。
+   - **方法二**：在 Terminal 运行 `open "/System/Library/CoreServices/Certificate Assistant.app"`，在弹出的窗口里选 **Create a Certificate**。
+
+   > 找不到 **Certificate Assistant** 的常见原因：
+   > - 打开的是新的 **Passwords** 应用，不是 **Keychain Access**。在 Spotlight 搜 “Keychain” 时 Passwords 常排在第一位。
+   > - 在 **File** 菜单里找。它只在加粗的应用名菜单 **Keychain Access** 里。
+   >
+   > 两条命令都提示找不到时，运行 `mdfind -name "Certificate Assistant"` 查看它在当前系统中的位置。不同 macOS 版本的位置可能不同。
+2. 进入 **Create a Certificate** 窗口后继续下一步。
 3. 填写：
    - **Name**：例如 `Syoro Code Signing`（后面要用，记住它）
    - **Identity Type**：**Self-Signed Root**
