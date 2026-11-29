@@ -142,5 +142,3 @@
 
 - 开源许可：GPL-3.0，见 [LICENSE](LICENSE)。
 - 更新记录：[CHANGELOG.md](CHANGELOG.md)
-- 开发者文档（构建、代码结构、匹配规则、日志字段）：[docs/development.md](docs/development.md)
-- 发布安装包：[docs/release.md](docs/release.md)
